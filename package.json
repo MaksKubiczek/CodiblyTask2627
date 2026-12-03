@@ -1,0 +1,20 @@
+{
+  "name": "codibly-task-2627",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EV charging assistant: UK energy mix, cleanest charging window and charger reservations.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:backend": "npm run start:dev -w @codibly/backend",
+    "dev:frontend": "npm run dev -w @codibly/frontend",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
