@@ -1,0 +1,25 @@
+import { validateEnv } from './env.validation.js';
+
+describe('validateEnv', () => {
+  const databaseUrl = 'postgresql://user:pass@localhost:5432/db';
+
+  it('applies defaults for optional variables', () => {
+    expect(validateEnv({ DATABASE_URL: databaseUrl })).toEqual({
+      DATABASE_URL: databaseUrl,
+      PORT: 3000,
+      CORS_ORIGINS: ['http://localhost:5173'],
+    });
+  });
+
+  it('parses a comma-separated CORS origin list', () => {
+    const env = validateEnv({
+      DATABASE_URL: databaseUrl,
+      CORS_ORIGINS: 'https://a.example.com, https://b.example.com',
+    });
+    expect(env.CORS_ORIGINS).toEqual(['https://a.example.com', 'https://b.example.com']);
+  });
+
+  it('rejects a missing database URL and an invalid port together', () => {
+    expect(() => validateEnv({ PORT: 'abc' })).toThrow(/DATABASE_URL[\s\S]*PORT/);
+  });
+});
