@@ -7,7 +7,11 @@ export interface EnvironmentVariables {
   PORT: number;
   /** Comma-separated list of origins allowed by CORS (e.g. the deployed frontend). */
   CORS_ORIGINS: string[];
+  /** Base URL of the GB Carbon Intensity API (overridable for tests or a proxy). */
+  CARBON_INTENSITY_API_URL: string;
 }
+
+const DEFAULT_CARBON_INTENSITY_API_URL = 'https://api.carbonintensity.org.uk';
 
 export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {
   const errors: string[] = [];
@@ -32,9 +36,19 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
           .filter(Boolean)
       : ['http://localhost:5173'];
 
+  const rawApiUrl = config['CARBON_INTENSITY_API_URL'] ?? DEFAULT_CARBON_INTENSITY_API_URL;
+  if (typeof rawApiUrl !== 'string' || !/^https?:\/\//.test(rawApiUrl)) {
+    errors.push('CARBON_INTENSITY_API_URL must be an http(s) URL');
+  }
+
   if (errors.length > 0) {
     throw new Error(`Invalid environment configuration:\n- ${errors.join('\n- ')}`);
   }
 
-  return { DATABASE_URL: databaseUrl as string, PORT: port, CORS_ORIGINS: corsOrigins };
+  return {
+    DATABASE_URL: databaseUrl as string,
+    PORT: port,
+    CORS_ORIGINS: corsOrigins,
+    CARBON_INTENSITY_API_URL: (rawApiUrl as string).replace(/\/+$/, ''),
+  };
 }

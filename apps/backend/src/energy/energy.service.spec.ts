@@ -1,0 +1,154 @@
+import { HttpException } from '@nestjs/common';
+import type { Clock } from '../common/clock.js';
+import { UpstreamUnavailableError, type CarbonIntensityClient } from './carbon-intensity.client.js';
+import { intervalsFrom, mixWithClean } from './domain/test-helpers.js';
+import { EnergyService } from './energy.service.js';
+
+/**
+ * 3 UK winter days from 2026-12-03, last day partial (43 slots). Day 2 is 60%
+ * clean except a 90% stretch 02:00-05:00 (the cleanest window).
+ */
+function forecast() {
+  return [
+    ...intervalsFrom('2026-12-03T00:00:00Z', Array.from({ length: 48 }, () => mixWithClean(30))),
+    ...intervalsFrom('2026-12-04T00:00:00Z', Array.from({ length: 48 }, (_, i) => mixWithClean(i >= 4 && i < 10 ? 90 : 60))),
+    ...intervalsFrom('2026-12-05T00:00:00Z', Array.from({ length: 43 }, () => mixWithClean(45))),
+  ];
+}
+
+function setup(nowIso = '2026-12-03T18:44:00Z') {
+  let now = new Date(nowIso);
+  const clock: Clock = { now: () => now };
+  const client = { getGeneration: vi.fn().mockResolvedValue(forecast()) };
+  const service = new EnergyService(client as unknown as CarbonIntensityClient, clock);
+  return {
+    service,
+    client,
+    advance: (ms: number) => {
+      now = new Date(now.getTime() + ms);
+    },
+  };
+}
+
+async function expectApiError(promise: Promise<unknown>, status: number, code: string) {
+  const error = await promise.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(HttpException);
+  expect((error as HttpException).getStatus()).toBe(status);
+  expect((error as HttpException).getResponse()).toMatchObject({ code });
+}
+
+describe('EnergyService', () => {
+  describe('getDailyMix', () => {
+    it('requests the three UK days and summarises each of them', async () => {
+      const { service, client } = setup();
+
+      const result = await service.getDailyMix();
+
+      expect(client.getGeneration).toHaveBeenCalledWith(
+        new Date('2026-12-03T00:00:00Z'),
+        new Date('2026-12-06T00:00:00Z'),
+      );
+      expect(result.days.map((d) => [d.date, d.cleanShare, d.coverage.complete])).toEqual([
+        ['2026-12-03', 30, true],
+        ['2026-12-04', 63.75, true], // (6 × 90 + 42 × 60) / 48
+        ['2026-12-05', 45, false],
+      ]);
+      expect(result.cleanestDate).toBe('2026-12-04');
+      expect(result.stale).toBe(false);
+    });
+  });
+
+  describe('getChargingWindow', () => {
+    it('finds the cleanest window starting no earlier than the next half hour', async () => {
+      const { service } = setup();
+
+      const result = await service.getChargingWindow(3);
+
+      expect(result).toMatchObject({
+        hours: 3,
+        start: '2026-12-04T02:00:00.000Z',
+        end: '2026-12-04T05:00:00.000Z',
+        cleanShare: 90,
+        searchRange: { from: '2026-12-03T19:00:00.000Z', to: '2026-12-05T19:00:00.000Z' },
+      });
+      expect(result.slots).toHaveLength(6);
+    });
+
+    it('answers 422 when the forecast has no window of the requested length', async () => {
+      const { service, client } = setup();
+      client.getGeneration.mockResolvedValue(intervalsFrom('2026-12-03T20:00:00Z', [mixWithClean(50)]));
+
+      await expectApiError(service.getChargingWindow(1), 422, 'INSUFFICIENT_FORECAST_DATA');
+    });
+  });
+
+  describe('caching and resilience', () => {
+    it('reuses the forecast within the cache TTL and refreshes it afterwards', async () => {
+      const { service, client, advance } = setup();
+
+      await service.getDailyMix();
+      await service.getChargingWindow(1);
+      expect(client.getGeneration).toHaveBeenCalledTimes(1);
+
+      advance(11 * 60 * 1000);
+      await service.getDailyMix();
+      expect(client.getGeneration).toHaveBeenCalledTimes(2);
+    });
+
+    it('shares one upstream request between concurrent callers', async () => {
+      const { service, client } = setup();
+
+      await Promise.all([service.getDailyMix(), service.getChargingWindow(2), service.getForecastTimeline()]);
+
+      expect(client.getGeneration).toHaveBeenCalledTimes(1);
+    });
+
+    it('serves the last forecast flagged as stale when the API fails', async () => {
+      const { service, client, advance } = setup();
+      await service.getDailyMix();
+
+      advance(11 * 60 * 1000);
+      client.getGeneration.mockRejectedValue(new UpstreamUnavailableError('HTTP 503'));
+      const result = await service.getDailyMix();
+
+      expect(result.stale).toBe(true);
+      expect(result.dataFetchedAt).toBe('2026-12-03T18:44:00.000Z');
+    });
+
+    it('answers 503 when the API fails and nothing is cached', async () => {
+      const { service, client } = setup();
+      client.getGeneration.mockRejectedValue(new UpstreamUnavailableError('timeout'));
+
+      await expectApiError(service.getDailyMix(), 503, 'ENERGY_DATA_UNAVAILABLE');
+    });
+
+    it('does not serve yesterday’s forecast after the UK day changes', async () => {
+      const { service, client, advance } = setup('2026-12-03T23:55:00Z');
+      await service.getDailyMix();
+
+      advance(10 * 60 * 1000); // 00:05 on 4 December
+      client.getGeneration.mockRejectedValue(new UpstreamUnavailableError('timeout'));
+
+      await expectApiError(service.getDailyMix(), 503, 'ENERGY_DATA_UNAVAILABLE');
+    });
+  });
+
+  describe('getForecastTimeline', () => {
+    it('returns sorted half-hour clean shares from the start of today', async () => {
+      const { service, client } = setup();
+      client.getGeneration.mockResolvedValue(
+        intervalsFrom('2026-12-02T23:30:00Z', [mixWithClean(10), mixWithClean(20), mixWithClean(30)]).reverse(),
+      );
+
+      const result = await service.getForecastTimeline();
+
+      expect(result.intervals).toEqual([
+        { from: '2026-12-03T00:00:00.000Z', to: '2026-12-03T00:30:00.000Z', cleanShare: 20 },
+        { from: '2026-12-03T00:30:00.000Z', to: '2026-12-03T01:00:00.000Z', cleanShare: 30 },
+      ]);
+    });
+  });
+});

@@ -8,6 +8,7 @@ describe('validateEnv', () => {
       DATABASE_URL: databaseUrl,
       PORT: 3000,
       CORS_ORIGINS: ['http://localhost:5173'],
+      CARBON_INTENSITY_API_URL: 'https://api.carbonintensity.org.uk',
     });
   });
 

@@ -1,0 +1,57 @@
+import type { INestApplication } from '@nestjs/common';
+import { APP_PIPE } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { createValidationPipe } from '../common/validation.js';
+import { EnergyController } from './energy.controller.js';
+import { EnergyService } from './energy.service.js';
+
+/** HTTP-level tests: routing, query validation and the error format. The service is mocked. */
+describe('EnergyController (HTTP)', () => {
+  let app: INestApplication<App>;
+  const energy = {
+    getDailyMix: vi.fn().mockResolvedValue({ days: [] }),
+    getChargingWindow: vi.fn().mockResolvedValue({ hours: 3 }),
+    getForecastTimeline: vi.fn().mockResolvedValue({ intervals: [] }),
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [EnergyController],
+      providers: [
+        { provide: EnergyService, useValue: energy },
+        { provide: APP_PIPE, useFactory: createValidationPipe },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('GET /energy/mix returns the daily mix', async () => {
+    await request(app.getHttpServer()).get('/energy/mix').expect(200, { days: [] });
+  });
+
+  it('GET /energy/charging-window passes hours as a number', async () => {
+    await request(app.getHttpServer()).get('/energy/charging-window?hours=3').expect(200);
+    expect(energy.getChargingWindow).toHaveBeenCalledWith(3);
+  });
+
+  it.each(['0', '7', '2.5', 'abc', ''])('rejects hours=%j with 400 VALIDATION_FAILED', async (hours) => {
+    const response = await request(app.getHttpServer()).get(`/energy/charging-window?hours=${hours}`).expect(400);
+    expect(response.body).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED' });
+  });
+
+  it('rejects a missing hours parameter with a single clear message', async () => {
+    const response = await request(app.getHttpServer()).get('/energy/charging-window').expect(400);
+    expect(response.body.message).toBe('hours is required');
+  });
+
+  it('rejects unknown query parameters', async () => {
+    await request(app.getHttpServer()).get('/energy/charging-window?hours=2&foo=1').expect(400);
+  });
+});
