@@ -16,5 +16,10 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "allowScripts": {
+    "@prisma/engines@7.10.1": true,
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true
   }
 }

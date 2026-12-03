@@ -1,0 +1,21 @@
+# Local PostgreSQL for development and e2e tests.
+# Production uses a managed cloud database (Neon); see README.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: codibly
+      POSTGRES_PASSWORD: codibly
+      POSTGRES_DB: codibly
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U codibly -d codibly']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata:

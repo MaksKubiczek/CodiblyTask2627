@@ -1,0 +1,67 @@
+// Database schema for the EV charging assistant.
+//
+// Constraints that Prisma cannot express (overlap exclusion, duration checks)
+// live as raw SQL in the migrations; see prisma/migrations/*_init/migration.sql.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ConnectorType {
+  CCS
+  TYPE2
+  CHADEMO
+}
+
+enum ReservationStatus {
+  ACTIVE
+  CANCELLED
+}
+
+model Charger {
+  id            String        @id @default(uuid()) @db.Uuid
+  /// Short human-readable identifier shown in the UI, e.g. "LDN-01".
+  code          String        @unique @db.VarChar(32)
+  name          String        @db.VarChar(120)
+  address       String        @db.VarChar(200)
+  city          String        @db.VarChar(80)
+  latitude      Float
+  longitude     Float
+  powerKw       Int           @map("power_kw")
+  connectorType ConnectorType @map("connector_type")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  reservations Reservation[]
+
+  @@map("chargers")
+}
+
+model Reservation {
+  id          String            @id @default(uuid()) @db.Uuid
+  chargerId   String            @map("charger_id") @db.Uuid
+  /// Anonymous client identifier (UUID generated and stored by the web/mobile
+  /// client). Lets a user see "my reservations" without an auth system;
+  /// can later be replaced by a real user id.
+  ownerId     String            @map("owner_id") @db.Uuid
+  /// Half-open interval [startsAt, endsAt).
+  startsAt    DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime          @map("ends_at") @db.Timestamptz(3)
+  /// Cancelled reservations are kept for history and no longer block the slot.
+  status      ReservationStatus @default(ACTIVE)
+  cancelledAt DateTime?         @map("cancelled_at") @db.Timestamptz(3)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  charger Charger @relation(fields: [chargerId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId, startsAt])
+  @@index([chargerId, startsAt])
+  @@map("reservations")
+}
