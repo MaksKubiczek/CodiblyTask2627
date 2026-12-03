@@ -1,0 +1,92 @@
+import type { INestApplication } from '@nestjs/common';
+import { APP_PIPE } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { createValidationPipe } from '../common/validation.js';
+import { ReservationsController } from './reservations.controller.js';
+import { ReservationsService } from './reservations.service.js';
+
+/** HTTP contract: client identification and request validation. The service is mocked. */
+describe('ReservationsController (HTTP)', () => {
+  let app: INestApplication<App>;
+  const clientId = '6f1c2b0e-4a8d-4e3b-9a51-0c2d7e9f1a23';
+  const valid = { chargerId: '44d69b5e-7f09-4d40-865f-8722aafb0fdf', startsAt: '2026-12-04T10:00:00Z', hours: 2 };
+  const service = {
+    listForOwner: vi.fn().mockResolvedValue([]),
+    create: vi.fn().mockResolvedValue({ id: 'r1' }),
+    cancel: vi.fn().mockResolvedValue({ id: 'r1', status: 'CANCELLED' }),
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [ReservationsController],
+      providers: [
+        { provide: ReservationsService, useValue: service },
+        { provide: APP_PIPE, useFactory: createValidationPipe },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const post = (body: object, id: string | null = clientId) => {
+    const req = request(app.getHttpServer()).post('/reservations');
+    return (id ? req.set('X-Client-Id', id) : req).send(body);
+  };
+
+  describe('client identification', () => {
+    it.each([null, 'not-a-uuid'])('rejects a request with X-Client-Id = %j', async (id) => {
+      const response = await post(valid, id).expect(400);
+      expect(response.body.code).toBe('CLIENT_ID_REQUIRED');
+      expect(service.create).not.toHaveBeenCalled();
+    });
+
+    it('passes the normalised client id to the service', async () => {
+      await request(app.getHttpServer()).get('/reservations').set('X-Client-Id', clientId.toUpperCase()).expect(200);
+      expect(service.listForOwner).toHaveBeenCalledWith(clientId);
+    });
+  });
+
+  describe('POST /reservations', () => {
+    it('creates a reservation with 201', async () => {
+      await post(valid).expect(201, { id: 'r1' });
+      expect(service.create).toHaveBeenCalledWith(clientId, valid);
+    });
+
+    it.each([
+      ['missing chargerId', { ...valid, chargerId: undefined }, 'chargerId is required'],
+      ['invalid chargerId', { ...valid, chargerId: 'abc' }, 'chargerId must be a UUID'],
+      ['startsAt without a time zone', { ...valid, startsAt: '2026-12-04T10:00' }, 'startsAt must be an ISO 8601'],
+      ['impossible date', { ...valid, startsAt: '2026-02-30T10:00:00Z' }, 'startsAt is not a valid date'],
+      ['7 hours', { ...valid, hours: 7 }, 'hours must be at most 6'],
+      ['fractional hours', { ...valid, hours: 1.5 }, 'hours must be a whole number'],
+      ['hours as text', { ...valid, hours: '2' }, 'hours must be a whole number'],
+      ['an unknown field', { ...valid, endsAt: '2026-12-04T12:00:00Z' }, 'property endsAt should not exist'],
+    ])('rejects %s with 400', async (_, body, message) => {
+      const response = await post(body).expect(400);
+      expect(response.body).toMatchObject({ code: 'VALIDATION_FAILED' });
+      expect(response.body.message).toContain(message);
+    });
+  });
+
+  describe('DELETE /reservations/:id', () => {
+    it('cancels the reservation of the client', async () => {
+      const id = '0b6f3c1e-2d4a-4f5b-8c7d-9e0f1a2b3c4d';
+      await request(app.getHttpServer()).delete(`/reservations/${id}`).set('X-Client-Id', clientId).expect(200);
+      expect(service.cancel).toHaveBeenCalledWith(clientId, id);
+    });
+
+    it('rejects an id that is not a UUID', async () => {
+      const response = await request(app.getHttpServer())
+        .delete('/reservations/123')
+        .set('X-Client-Id', clientId)
+        .expect(400);
+      expect(response.body.code).toBe('VALIDATION_FAILED');
+    });
+  });
+});
