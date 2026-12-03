@@ -44,10 +44,13 @@ apps/
       migrations/          SQL migrations (incl. hand-written constraints)
       seed.ts              sample chargers
     src/
-      common/              cross-cutting: error format, validation, clock
+      common/              cross-cutting: error format, validation, clock, client id
       config/              environment validation
       energy/              energy mix + charging window feature
         domain/            pure calculation logic (no framework, no I/O)
+      chargers/            charger list and occupancy
+      reservations/        create, list, cancel reservations
+        domain/            pure reservation rules
       health/              health check
       prisma/              database client module
     test/                  end-to-end tests (real database)
@@ -153,6 +156,50 @@ The cleanest window of `hours` full hours within the next 48 hours.
 
 The clean share of every half-hour slot from the start of today (for charts).
 
+### Chargers
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/chargers` | All chargers (code, name, address, city, coordinates, power, connector) |
+| `GET /api/chargers/{id}` | One charger |
+| `GET /api/chargers/{id}/occupancy?from=&to=` | Reserved slots in `[from, to)`, default the next 7 days, max 31 days. Owners are not disclosed. |
+
+```json
+{ "chargerId": "…", "from": "…", "to": "…",
+  "reserved": [{ "startsAt": "2026-12-28T20:00:00.000Z", "endsAt": "2026-12-28T23:00:00.000Z" }] }
+```
+
+### Reservations
+
+Reservations belong to the calling client, identified by the **`X-Client-Id`** header (a UUID the client generates
+once and stores, see [Design decisions](#database)).
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/reservations` | The client's reservations (active and cancelled), soonest first |
+| `POST /api/reservations` | Create: `{ "chargerId": "uuid", "startsAt": "2026-12-04T10:00:00Z", "hours": 3 }` → `201` |
+| `DELETE /api/reservations/{id}` | Cancel (kept as `CANCELLED`); idempotent → `200` |
+
+```json
+{
+  "id": "35eec7ca-…",
+  "charger": { "id": "…", "code": "BRS-01", "name": "Bristol Temple Quay", "city": "Bristol" },
+  "startsAt": "2026-12-28T20:00:00.000Z",
+  "endsAt": "2026-12-28T23:00:00.000Z",
+  "hours": 3,
+  "status": "ACTIVE",
+  "state": "UPCOMING",
+  "createdAt": "…",
+  "cancelledAt": null
+}
+```
+
+`state` is derived from the status and the current time: `UPCOMING`, `ONGOING`, `COMPLETED` or `CANCELLED`.
+
+**Reservation rules:** 1–6 full hours (the client sends `hours`, the end is derived), not in the past, start on a
+15-minute boundary, at most 30 days ahead, no overlap with another active reservation of the same charger
+(back-to-back is fine; different chargers can be booked at the same time).
+
 ### `GET /health`
 
 `200 {"status":"ok","database":"up"}`, or `503` when the database is unreachable.
@@ -168,9 +215,19 @@ Every error has the same shape. `code` is stable, so clients can show translated
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | invalid or unknown request parameters |
+| 400 | `VALIDATION_FAILED` | invalid or unknown request fields/parameters |
+| 400 | `CLIENT_ID_REQUIRED` | missing or invalid `X-Client-Id` header |
+| 400 | `INVALID_RANGE` | occupancy `to` not after `from`, or longer than 31 days |
+| 404 | `CHARGER_NOT_FOUND` | unknown charger |
+| 404 | `RESERVATION_NOT_FOUND` | unknown reservation, or one of another client |
+| 409 | `SLOT_TAKEN` | the charger is already reserved for part of the time; `details.conflicts` lists the taken slots |
+| 409 | `RESERVATION_ENDED` | cancelling a reservation that has already ended |
+| 422 | `START_IN_PAST` / `START_NOT_ALIGNED` / `TOO_FAR_AHEAD` / `INVALID_DURATION` | reservation rule broken |
 | 422 | `INSUFFICIENT_FORECAST_DATA` | the forecast has no complete window of the requested length |
 | 503 | `ENERGY_DATA_UNAVAILABLE` | the Carbon Intensity API is down and nothing is cached |
+
+`400` means a malformed request, `422` a well-formed request that breaks a business rule, `409` a conflict with the
+current state of data.
 
 ## Design decisions
 
@@ -223,6 +280,29 @@ Every error has the same shape. `code` is stable, so clients can show translated
   - malformed entries in the upstream response are skipped instead of failing the whole request.
 - **Errors with stable codes** let the frontend (and a mobile app) show clear, translated messages.
 
+### Reservations
+
+- **Overlap is decided by the database.** The service just inserts; if PostgreSQL raises the exclusion violation
+  (SQLSTATE `23P01`), the API answers `409 SLOT_TAKEN` and lists the conflicting slots so the UI can say what is taken.
+  A "check, then insert" in code would let two simultaneous requests both pass; an e2e test fires two concurrent
+  bookings of the same slot and expects exactly one `201` and one `409`. (With Prisma 7 driver adapters the SQLSTATE
+  arrives in `meta.driverAdapterError.cause`; `common/postgres-errors.ts` hides that detail.)
+- **The client sends `startsAt` + `hours`, not an end time.** A reservation is then always a whole number of hours by
+  construction; the database check constraint is the second line of defence.
+- **Times must include a time zone** (`Z` or `+01:00`). A bare `2026-12-04T10:00` is ambiguous and is rejected.
+- **Extra rules of my own**, documented in the API: starts on a quarter hour (a readable calendar, and the cleanest
+  window always starts on a half hour, so it can be booked directly) and at most 30 days ahead.
+- **Cancelling is a soft delete** (`status = CANCELLED`, `cancelledAt`): the user keeps a history, and the exclusion
+  constraint ignores cancelled rows, so the slot is free again. Cancelling is idempotent, allowed for upcoming and
+  ongoing reservations (frees the charger early) and refused for finished ones.
+- **Another client's reservation answers 404**, not 403, so reservation ids cannot be probed.
+- **Occupancy endpoint** exposes only the reserved times of a charger (no owners), which is what the calendar and the
+  "is this slot free?" check in the UI need.
+- **Rules as pure functions** (`reservations/domain`), with the current time injected, so every edge (exactly now,
+  one minute in the past, the 30-day limit) is unit tested without a database.
+- **Shared HTTP setup.** `configureApp()` (prefix `/api`, CORS incl. the `X-Client-Id` header) is used both by
+  `main.ts` and by the e2e tests, so tests hit exactly the production routes.
+
 ## Testing
 
 Run with `npm test` (unit) and `npm run test:e2e -w @codibly/backend` (needs a database).
@@ -233,10 +313,14 @@ Run with `npm test` (unit) and `npm run test:e2e -w @codibly/backend` (needs a d
 |---|---|---|
 | Domain calculations (most tests) | The core value of the app; easy to get subtly wrong | window crossing midnight, gaps in data, ties, 1 h and 6 h windows, partial days, DST days with 46/50 slots, fuels missing from a slot |
 | Energy service | Behaviour when the outside world misbehaves | cache TTL, one request for concurrent callers, stale fallback, 503 without data, no stale data after the UK day changes |
-| HTTP layer | The contract clients rely on | `hours` validation (0, 7, 2.5, text, missing, unknown params) and the error format |
+| Reservation rules | Decide what a user may book or cancel | 1–6 h, past by one minute, exactly now, quarter-hour alignment, 30-day limit, derived state at boundaries, cancelling finished / cancelled reservations |
+| HTTP layer | The contract clients rely on | `hours`, `startsAt`, `chargerId` validation (missing, wrong type, no time zone, impossible date, unknown fields), `X-Client-Id` required, precise error messages |
 | API response mapping | Upstream data may be malformed | malformed entries skipped, missing `data` rejected |
-| Database constraints | Overlap and duration rules live in SQL | verified on Neon: overlap rejected, back-to-back allowed, other charger allowed, cancelled does not block, 7 h and 90 min rejected |
+| Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds** |
 | e2e | The app boots and talks to the real database | `GET /health` |
+
+The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids ~20 days ahead and
+delete them afterwards, but ideally point them at a separate database (local Docker or a Neon branch).
 
 Not tested on purpose: framework wiring and trivial getters, which add maintenance cost without catching real bugs.
 
@@ -247,7 +331,9 @@ Beyond the requirements (the list will grow):
 - `GET /api/energy/forecast` with the half-hourly clean share, for a chart of how clean energy changes over time.
 - Data completeness (`coverage`) and freshness (`stale`, `dataFetchedAt`) in API responses.
 - Resilient integration with the external API (cache, retry, stale fallback).
-- Overlap protection at the database level (safe under concurrent bookings).
+- Overlap protection at the database level (safe under concurrent bookings), with the conflicting slots in the error.
+- Charger occupancy endpoint for the calendar; reservation `state` (upcoming / ongoing / completed / cancelled).
+- Reservation history: cancelled reservations are kept, cancelling is idempotent.
 - Machine-readable error codes ready for a translated (PL/EN) UI.
 - Health check endpoint for the hosting platform.
 
@@ -258,12 +344,15 @@ Beyond the requirements (the list will grow):
 | Energy mix API | ✅ done |
 | Cleanest charging window API | ✅ done |
 | Database schema, migrations, seed | ✅ done (Neon) |
-| Reservations API | ⏳ next |
-| Frontend | ⏳ planned |
+| Chargers and reservations API | ✅ done |
+| Frontend | ⏳ next |
 | Deployment | ⏳ planned |
 
 **Changelog** (newest first):
 
+- **Reservations API.** Chargers list and occupancy; create, list and cancel reservations per client (`X-Client-Id`);
+  overlap → `409 SLOT_TAKEN` from the database constraint; reservation rules as pure functions; e2e tests on PostgreSQL
+  incl. concurrent bookings.
 - **Energy API.** Energy mix for 3 days, cleanest charging window, half-hourly forecast; Carbon Intensity API client
   with cache, retry and stale fallback; global validation and error format.
 - **Database.** Prisma schema (chargers, reservations) with overlap exclusion and duration constraints; seed with
