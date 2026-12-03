@@ -41,9 +41,14 @@ describe('EnergyController (HTTP)', () => {
     expect(energy.getChargingWindow).toHaveBeenCalledWith(3);
   });
 
-  it.each(['0', '7', '2.5', 'abc', ''])('rejects hours=%j with 400 VALIDATION_FAILED', async (hours) => {
+  it.each([
+    ['0', 'hours must be at least 1'],
+    ['7', 'hours must be at most 6'],
+    ['2.5', 'hours must be a whole number'],
+    ['abc', 'hours must be a whole number'],
+  ])('rejects hours=%j with 400 and a precise message', async (hours, message) => {
     const response = await request(app.getHttpServer()).get(`/energy/charging-window?hours=${hours}`).expect(400);
-    expect(response.body).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED' });
+    expect(response.body).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED', message });
   });
 
   it('rejects a missing hours parameter with a single clear message', async () => {
