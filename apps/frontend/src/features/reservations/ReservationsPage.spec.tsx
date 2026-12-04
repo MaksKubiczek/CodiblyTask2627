@@ -1,0 +1,67 @@
+import { screen } from '@testing-library/react';
+import { api } from '../../api/client';
+import type { Reservation } from '../../api/types';
+import { renderWithI18n } from '../../test/render';
+import { ReservationsPage } from './ReservationsPage';
+
+const base: Reservation = {
+  id: 'r1',
+  charger: { id: 'c1', code: 'LDN-01', name: "King's Cross", city: 'London' },
+  startsAt: '2026-12-05T04:00:00.000Z',
+  endsAt: '2026-12-05T07:00:00.000Z',
+  hours: 3,
+  status: 'ACTIVE',
+  state: 'UPCOMING',
+  createdAt: '2026-12-04T10:00:00.000Z',
+  cancelledAt: null,
+};
+
+describe('ReservationsPage', () => {
+  it('lists upcoming reservations and history separately', async () => {
+    vi.spyOn(api, 'getMyReservations').mockResolvedValue([
+      { ...base, id: 'old', state: 'COMPLETED', startsAt: '2026-12-01T10:00:00.000Z', endsAt: '2026-12-01T11:00:00.000Z' },
+      base,
+    ]);
+    renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+
+    const [upcoming, history] = await screen.findAllByRole('list');
+    expect(upcoming).toHaveTextContent('Upcoming');
+    expect(upcoming).toHaveTextContent('Sat 5 Dec, 04:00 – 07:00');
+    expect(history).toHaveTextContent('Completed');
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+  });
+
+  it('cancels after confirmation and reloads the list', async () => {
+    const list = vi
+      .spyOn(api, 'getMyReservations')
+      .mockResolvedValueOnce([base])
+      .mockResolvedValueOnce([{ ...base, status: 'CANCELLED', state: 'CANCELLED' }]);
+    const cancel = vi.spyOn(api, 'cancelReservation').mockResolvedValue({ ...base, status: 'CANCELLED', state: 'CANCELLED' });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+
+    expect(cancel).toHaveBeenCalledWith('r1');
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing when the user does not confirm', async () => {
+    vi.spyOn(api, 'getMyReservations').mockResolvedValue([base]);
+    const cancel = vi.spyOn(api, 'cancelReservation');
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('invites to book when there are no reservations', async () => {
+    vi.spyOn(api, 'getMyReservations').mockResolvedValue([]);
+    const onBook = vi.fn();
+    const { user } = renderWithI18n(<ReservationsPage onBook={onBook} />);
+    await user.click(await screen.findByRole('button', { name: 'Book a charger' }));
+    expect(onBook).toHaveBeenCalled();
+  });
+});
