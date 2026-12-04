@@ -152,13 +152,16 @@ Average generation mix for today, tomorrow and the day after tomorrow.
 }
 ```
 
-### `GET /api/energy/charging-window?hours={1-6}`
+### `GET /api/energy/charging-window?hours={1-6}[&date=YYYY-MM-DD]`
 
-The cleanest window of `hours` full hours within the next 48 hours.
+The cleanest window of `hours` full hours within the next 48 hours. With `date` (today, tomorrow or the day after
+tomorrow, as UK calendar days) the window must start and end within that day and not in the past; a day outside the
+forecast answers `422 DATE_OUT_OF_RANGE`.
 
 ```json
 {
   "hours": 3,
+  "date": null,
   "start": "2026-12-05T03:00:00.000Z",
   "end": "2026-12-05T06:00:00.000Z",
   "cleanShare": 66.37,
@@ -177,7 +180,8 @@ The clean share of every half-hour slot from the start of today (for charts).
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/chargers` | All chargers (code, name, address, city, coordinates, power, connector) |
+| `GET /api/chargers` | All chargers (code, name, address, city, coordinates, power, connector, `status`: `AVAILABLE` / `OUT_OF_SERVICE`) |
+| `GET /api/chargers/availability?startsAt=&hours=` | Which chargers can be booked for that slot: `{ chargerId, code, available, reason: null \| "RESERVED" \| "OUT_OF_SERVICE" }[]`. Used to suggest another charger when one is taken. |
 | `GET /api/chargers/{id}` | One charger |
 | `GET /api/chargers/{id}/occupancy?from=&to=` | Reserved slots in `[from, to)`, default the next 7 days, max 31 days. Owners are not disclosed. |
 
@@ -194,7 +198,7 @@ once and stores, see [Design decisions](#database)).
 | Endpoint | Description |
 |---|---|
 | `GET /api/reservations` | The client's reservations (active and cancelled), soonest first |
-| `POST /api/reservations` | Create: `{ "chargerId": "uuid", "startsAt": "2026-12-04T10:00:00Z", "hours": 3 }` → `201` |
+| `POST /api/reservations` | Create: `{ "chargerId": "uuid", "startsAt": "2026-12-04T10:00:00Z", "hours": 3 }` → `201`. Optional **`Idempotency-Key`** header (see below). |
 | `DELETE /api/reservations/{id}` | Cancel (kept as `CANCELLED`); idempotent → `200` |
 
 ```json
@@ -213,6 +217,11 @@ once and stores, see [Design decisions](#database)).
 
 `state` is derived from the status and the current time: `UPCOMING`, `ONGOING`, `COMPLETED` or `CANCELLED`.
 
+**Idempotent booking.** A client may send an `Idempotency-Key` header (8–64 characters, e.g. a UUID) with
+`POST /api/reservations`. Repeating the request with the same key (a double click, a retry after a timeout) creates
+nothing new: the response is the reservation from the first request, with status `200` and the header
+`Idempotent-Replayed: true`. Reusing a key for a different booking answers `422 IDEMPOTENCY_KEY_REUSED`.
+
 **Reservation rules:** 1–6 full hours (the client sends `hours`, the end is derived), not in the past, start on a
 15-minute boundary, at most 30 days ahead, no overlap with another active reservation of the same charger
 (back-to-back is fine; different chargers can be booked at the same time).
@@ -227,20 +236,31 @@ Every error has the same shape. `code` is stable, so clients can show translated
 
 ```json
 { "statusCode": 400, "code": "VALIDATION_FAILED", "message": "hours must be at most 6",
-  "details": [{ "field": "hours", "messages": ["hours must be at most 6"] }] }
+  "details": [{ "field": "hours", "messages": ["hours must be at most 6"] }],
+  "requestId": "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed" }
 ```
+
+Every response has an `X-Request-Id` header (the client's own, if it sends a valid one); error bodies repeat it as
+`requestId`, so a reported error can be found in the server log.
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | invalid or unknown request fields/parameters |
 | 400 | `CLIENT_ID_REQUIRED` | missing or invalid `X-Client-Id` header |
 | 400 | `INVALID_RANGE` | occupancy `to` not after `from`, or longer than 31 days |
+| 400 | `INVALID_JSON` | the request body is not valid JSON |
+| 400 | `INVALID_IDEMPOTENCY_KEY` | malformed `Idempotency-Key` header |
+| 404 | `NOT_FOUND` | unknown route |
 | 404 | `CHARGER_NOT_FOUND` | unknown charger |
 | 404 | `RESERVATION_NOT_FOUND` | unknown reservation, or one of another client |
 | 409 | `SLOT_TAKEN` | the charger is already reserved for part of the time; `details.conflicts` lists the taken slots |
 | 409 | `RESERVATION_ENDED` | cancelling a reservation that has already ended |
+| 409 | `CHARGER_UNAVAILABLE` | the charger is out of service |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | the `Idempotency-Key` was already used for a different booking |
+| 422 | `DATE_OUT_OF_RANGE` | charging window `date` is not today, tomorrow or the day after |
 | 422 | `START_IN_PAST` / `START_NOT_ALIGNED` / `TOO_FAR_AHEAD` / `INVALID_DURATION` | reservation rule broken |
 | 422 | `INSUFFICIENT_FORECAST_DATA` | the forecast has no complete window of the requested length |
+| 500 | `INTERNAL_ERROR` | unexpected error (details only in the server log, under the request id) |
 | 503 | `ENERGY_DATA_UNAVAILABLE` | the Carbon Intensity API is down and nothing is cached |
 
 `400` means a malformed request, `422` a well-formed request that breaks a business rule, `409` a conflict with the
@@ -252,17 +272,21 @@ One page with three tabs (the tab is kept in the URL hash, so reload and the bac
 
 1. **Energy mix**: a card per day (today, tomorrow, day after) with the clean share, a 100% stacked bar of the sources
    and a ★ badge on the cleanest day, plus a one-line summary. Partial days say how much of the day the forecast covers.
-   "Show the numbers" opens a table with every fuel. Below: **best time to charge**: pick 1–6 h, get the start, end
+   "Show the numbers" opens a table with every fuel. Below: **best time to charge**: pick 1–6 h and either the next
+   48 hours or one day (today / tomorrow / day after), get the start, end
    and average clean share, highlighted on a 48-hour forecast chart (hover a bar for its value). "Book a charger for
    this time" opens the booking form already filled in.
-2. **Book a charger**: charger cards (power, connector), a booking form and a **week calendar** of the selected
+2. **Book a charger**: charger cards (power, connector; out-of-service ones are greyed out), a booking form and a
+   **week calendar** of the selected
    charger showing booked slots, your own bookings and the current selection. Clicking a free hour sets the start.
    Weeks can be browsed up to the 30-day booking limit.
 3. **My reservations**: upcoming and history, state badges, cancel with confirmation, export to calendar (`.ics`)
    and CSV.
 
 Errors are shown next to what caused them, in the user's language, from the API's error `code`. A taken slot lists the
-conflicting bookings. The form checks the simple rules (start in the past, quarter hour, 30 days) before sending, so
+conflicting bookings and offers the chargers that are free at that time (one click switches to it). While data loads,
+pages show **skeleton placeholders** in the shape of the content (day tiles, charger cards, reservation rows) under
+the page title, instead of a blank page. The form checks the simple rules (start in the past, quarter hour, 30 days) before sending, so
 the user gets instant feedback; the backend stays the source of truth.
 
 ## Design decisions
@@ -276,6 +300,17 @@ the user gets instant feedback; the backend stays the source of truth.
 - **Pure domain logic.** Calculations (`src/energy/domain`) are plain functions with no framework or I/O. They are
   easy to read, test and reuse. Services only orchestrate: fetch data, call the domain, map to the response.
 - **Injectable clock.** Logic that depends on "now" receives a `Clock`, so tests can control time.
+- **One request pipeline for cross-cutting concerns** (`common/http`, wired in `app.setup.ts` and `AppModule`):
+  1. `requestIdMiddleware`: every request gets an id (`X-Request-Id`);
+  2. `accessLogMiddleware`: one log line per request (method, path, status, duration, request id);
+  3. CORS (allows `X-Client-Id`, `Idempotency-Key`, `X-Request-Id`; exposes `X-Request-Id`, `Idempotent-Replayed`);
+  4. global `ValidationPipe`: whitelisted DTOs, unknown fields rejected, precise messages;
+  5. controller → service → domain;
+  6. `AllExceptionsFilter`: **every** error (ours, Nest's 404, malformed JSON, unexpected crashes) leaves in the same
+     format with a stable `code` and the request id. Stack traces stay in the log.
+
+  Rate limiting or authentication would be added as one more step here, without touching controllers. Rate limiting is
+  left out on purpose: it needs a shared store (e.g. Redis) to work across instances, which is beyond this task.
 
 ### Database
 
@@ -291,7 +326,7 @@ the user gets instant feedback; the backend stays the source of truth.
   the client. It keeps the app simple (the task does not require authentication) and can later be replaced by a real user id.
 - **Neon pooled vs direct connection:** the app uses the pooled endpoint; Prisma migrations use the direct one, because
   they rely on advisory locks that connection poolers do not support reliably.
-- **Sample chargers in the UK** (London, Manchester, Edinburgh, Bristol), matching the UK energy data. The seed is
+- **Sample chargers in the UK** (London, Manchester, Edinburgh, Bristol), matching the UK energy data: five available and one out of service (to show how the app handles it). The seed is
   idempotent (upsert by code), so it is safe to run on every deploy.
 
 ### Energy mix and charging window
@@ -323,14 +358,17 @@ the user gets instant feedback; the backend stays the source of truth.
   beyond the requirements. Charts are plain SVG/CSS.
 - **Feature folders** (`features/energy`, `features/reserve`, `features/reservations`) with pure helpers in `lib/`,
   so logic such as the calendar layout or the ICS export is tested without rendering anything.
-- **One typed API client** (`api/client.ts`) adds the `X-Client-Id` header, turns error bodies into an `ApiError` with
-  the stable `code`, and reports network failures as `NETWORK_ERROR`. The UI never parses responses itself.
+- **One typed API client** (`api/client.ts`), the frontend's request pipeline: adds `X-Client-Id` and (for bookings)
+  `Idempotency-Key`, aborts after 20 s (`TIMEOUT`), retries **idempotent** requests (GET, DELETE) once on a network
+  error or 502/503/504 (a free-tier server waking up), never retries a POST on its own, and turns error bodies into an
+  `ApiError` with the stable `code` and the request id (shown as an error reference for server errors). The UI never
+  parses responses itself.
 - **Anonymous identity.** A random UUID is created on the first visit and kept in `localStorage`; "my reservations" are
   the reservations of this browser.
 - **Time zones.** Energy days are UK calendar days (labelled by date). All times are shown in the user's own time
   zone, which is stated under the chart and the calendar. Calendar days are built from local midnight, so DST days
   with 23 or 25 hours are drawn correctly.
-- **Charts and colours.** Clean sources have their own colours and fossil/other sources are greys, so the green part
+- **Charts and colours.** Clean sources have their own colours, chosen to match intuition (hydro blue, solar yellow, wind teal, biomass green, nuclear violet), and fossil/other sources are greys, so the green part
   of each bar stands out and the chart needs only five hues (their order was checked for colour-blind separation in
   both themes). Coal, oil and "other" are tiny in GB and share one grey in the bar; the numbers table lists them
   separately. Every chart has a legend and a text or table alternative.
@@ -346,6 +384,20 @@ the user gets instant feedback; the backend stays the source of truth.
   A "check, then insert" in code would let two simultaneous requests both pass; an e2e test fires two concurrent
   bookings of the same slot and expects exactly one `201` and one `409`. (With Prisma 7 driver adapters the SQLSTATE
   arrives in `meta.driverAdapterError.cause`; `common/postgres-errors.ts` hides that detail.)
+- **Double click / retry → one reservation (idempotency).** The frontend creates one `Idempotency-Key` per booking
+  attempt and sends it with the request; a double click, a second submit or a retry after a timeout reuses it. The
+  backend stores the key with the reservation under a **unique index on (owner, key)**, so even two identical requests
+  arriving at the same moment cannot both insert: the loser hits the unique (or exclusion) constraint, finds the
+  winner's reservation by the key and returns it (`200`, `Idempotent-Replayed: true`). Without this, the second
+  click would answer `409 SLOT_TAKEN` against the user's own fresh booking. The UI additionally ignores a submit while
+  one is in flight. An e2e test fires the same request twice in parallel and expects one reservation.
+- **Charger availability is part of the booking transaction.** A charger can be `OUT_OF_SERVICE` (the seed has one).
+  The booking runs in a transaction that reads the charger with `SELECT … FOR SHARE` before inserting, so a charger
+  cannot be switched off between the check and the insert: such an update waits for the booking to finish, and vice
+  versa. Booking it answers `409 CHARGER_UNAVAILABLE`. Existing reservations of a charger taken out of service are
+  kept; cancelling them would be an operator decision.
+- **When the slot is taken, the UI suggests alternatives.** `GET /api/chargers/availability` tells which chargers are
+  free for the same time. It is advisory: the booking itself is still decided by the database.
 - **The client sends `startsAt` + `hours`, not an end time.** A reservation is then always a whole number of hours by
   construction; the database check constraint is the second line of defence.
 - **Times must include a time zone** (`Z` or `+01:00`). A bare `2026-12-04T10:00` is ambiguous and is rejected.
@@ -376,11 +428,12 @@ database).
 | Reservation rules | Decide what a user may book or cancel | 1–6 h, past by one minute, exactly now, quarter-hour alignment, 30-day limit, derived state at boundaries, cancelling finished / cancelled reservations |
 | HTTP layer | The contract clients rely on | `hours`, `startsAt`, `chargerId` validation (missing, wrong type, no time zone, impossible date, unknown fields), `X-Client-Id` required, precise error messages |
 | API response mapping | Upstream data may be malformed | malformed entries skipped, missing `data` rejected |
-| Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds** |
+| Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds**, **double click with one `Idempotency-Key` → one reservation (201 + replayed 200)**, key reused for another booking → 422, out-of-service charger → 409, availability, malformed JSON → `INVALID_JSON` with request id |
+| HTTP pipeline | Consistency of every error, also those the app does not raise itself | request id generated / echoed / unsafe one replaced, API errors kept, crash → generic 500 without leaking the message, unknown route → `NOT_FOUND`, malformed JSON → `INVALID_JSON` |
 | e2e | The app boots and talks to the real database | `GET /health` |
 | Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping and only active bookings, client-side booking rules |
-| Frontend API client | Every screen relies on it | `X-Client-Id` sent and kept, error body → `ApiError` with code and details, network error, non-JSON error page |
-| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, stale-data warning, booking a chosen charger, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, cancel with/without confirmation, empty state |
+| Frontend API client | Every screen relies on it | `X-Client-Id` sent and kept, `Idempotency-Key` sent, read retried once on 503, booking never retried, timeout, request id kept, error body → `ApiError` with code and details, network error, non-JSON error page |
+| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, cancel with/without confirmation, empty state |
 | Translations | A missing Polish text or placeholder would show up as a bug | every key translated, same placeholders in both languages, locale number formats |
 
 The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids ~20 days ahead and
@@ -404,7 +457,11 @@ Beyond the requirements (the list will grow):
 - Health check endpoint for the hosting platform.
 - **UI:** Polish / English, dark / light mode, responsive layout (phone to desktop).
 - **Hand-made SVG chart** of the 48-hour clean-energy forecast with the recommended window highlighted and hover values.
-- **One click from "best time to charge" to a pre-filled booking.**
+- **One click from "best time to charge" to a pre-filled booking.** The best time can also be searched within a
+  chosen day.
+- **Safe against double clicks and retries** (idempotency keys) and **suggestions of free chargers** when the chosen
+  one is taken; chargers can be out of service.
+- **Skeleton loading** placeholders; request ids in error bodies and logs; one error format for everything.
 - **Week calendar** of a charger: booked slots, own bookings, current selection, click a free hour to book it.
 - **Export** of reservations to a calendar (`.ics`, opens in Google Calendar / Outlook / Apple Calendar) and to CSV.
 - Numbers table for the energy mix (exact values, also an accessible alternative to the chart).
@@ -421,6 +478,11 @@ Beyond the requirements (the list will grow):
 | Deployment | ⏳ next |
 
 **Changelog** (newest first):
+
+- **Consistency and UX.** Idempotent booking (`Idempotency-Key`, unique index, replay on concurrent duplicates),
+  double-submit guard in the UI, charger `status` with `OUT_OF_SERVICE` checked under a row lock, availability endpoint
+  and free-charger suggestions, charging window for a chosen day, request pipeline (request id, access log, global
+  exception filter), API client with timeout and safe retries, skeleton loading, hydro shown in blue.
 
 - **Frontend.** Energy mix cards with the cleanest day, forecast chart, charging window search with a hand-off to
   booking, charger picker, booking form with a week calendar, my reservations with cancel and ICS/CSV export;
