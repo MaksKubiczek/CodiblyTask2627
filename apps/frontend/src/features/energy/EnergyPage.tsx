@@ -1,5 +1,5 @@
 import { api } from '../../api/client';
-import { ErrorMessage, Loading, StaleNotice } from '../../components/feedback';
+import { ErrorMessage, Skeleton, StaleNotice } from '../../components/feedback';
 import { useAsync } from '../../lib/use-async';
 import { ChargingWindow, type ReservationDraft } from './ChargingWindow';
 import { DailyMix } from './DailyMix';
@@ -18,7 +18,7 @@ export function EnergyPage({ onReserve }: { onReserve: (draft: ReservationDraft)
 
   return (
     <>
-      {mix.loading && !mix.data && <Loading />}
+      {mix.loading && !mix.data && <Skeleton variant="tile" count={3} />}
       {mix.error !== undefined && <ErrorMessage error={mix.error} onRetry={mix.reload} />}
       {mix.data && (
         <>
@@ -26,7 +26,7 @@ export function EnergyPage({ onReserve }: { onReserve: (draft: ReservationDraft)
           <DailyMix data={mix.data} />
         </>
       )}
-      <ChargingWindow forecast={forecast.data} onReserve={onReserve} />
+      <ChargingWindow forecast={forecast.data} days={mix.data?.days.map((d) => d.date)} onReserve={onReserve} />
     </>
   );
 }

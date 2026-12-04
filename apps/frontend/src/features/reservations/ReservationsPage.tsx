@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../../api/client';
 import type { Reservation } from '../../api/types';
-import { ErrorMessage, Loading } from '../../components/feedback';
+import { ErrorMessage, Skeleton } from '../../components/feedback';
 import { useI18n } from '../../i18n/i18n';
 import { downloadFile, reservationsToCsv, reservationsToIcs } from '../../lib/export';
 import { useAsync } from '../../lib/use-async';
@@ -58,9 +58,7 @@ export function ReservationsPage({ onBook }: { onBook: () => void }) {
   const { t } = useI18n();
   const reservations = useAsync(() => api.getMyReservations(), []);
 
-  if (reservations.loading && !reservations.data) return <Loading />;
-  if (reservations.error !== undefined) return <ErrorMessage error={reservations.error} onRetry={reservations.reload} />;
-
+  const initialLoad = reservations.loading && !reservations.data;
   const all = reservations.data ?? [];
   const upcoming = all.filter((r) => ACTIVE_STATES.has(r.state));
   // Newest first in the history.
@@ -73,7 +71,7 @@ export function ReservationsPage({ onBook }: { onBook: () => void }) {
           <h2 id="reservations-title">{t('reservations.title')}</h2>
           <p className="muted">{t('reservations.subtitle')}</p>
         </div>
-        {all.length > 0 && (
+        {!initialLoad && all.length > 0 && (
           <div className="button-group">
             <button
               type="button"
@@ -94,7 +92,12 @@ export function ReservationsPage({ onBook }: { onBook: () => void }) {
         )}
       </div>
 
-      {all.length === 0 ? (
+      {initialLoad ? (
+        // The header stays in place and the list shows placeholder rows, so the page never looks frozen.
+        <Skeleton variant="row" count={3} />
+      ) : reservations.error !== undefined ? (
+        <ErrorMessage error={reservations.error} onRetry={reservations.reload} />
+      ) : all.length === 0 ? (
         <div className="card empty">
           <p>{t('reservations.empty')}</p>
           <button type="button" className="button button-primary" onClick={onBook}>

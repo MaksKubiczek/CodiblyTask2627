@@ -12,15 +12,22 @@ export function ChargerPicker({ chargers, selectedId, onSelect }: Props) {
   return (
     <fieldset className="charger-grid">
       <legend className="step-title">{t('reserve.chooseCharger')}</legend>
-      {chargers.map((charger) => (
-        <label key={charger.id} className={`card charger-card${charger.id === selectedId ? ' is-selected' : ''}`}>
+      {chargers.map((charger) => {
+        const unavailable = charger.status !== 'AVAILABLE';
+        return (
+        <label
+          key={charger.id}
+          className={`card charger-card${charger.id === selectedId ? ' is-selected' : ''}${unavailable ? ' is-disabled' : ''}`}
+        >
           <input
             type="radio"
             name="charger"
             value={charger.id}
             checked={charger.id === selectedId}
+            disabled={unavailable}
             onChange={() => onSelect(charger.id)}
           />
+          {unavailable && <span className="badge badge-unavailable">{t('reserve.outOfService')}</span>}
           <span className="charger-code">{charger.code}</span>
           <span className="charger-name">{charger.name}</span>
           <span className="muted">
@@ -33,7 +40,8 @@ export function ChargerPicker({ chargers, selectedId, onSelect }: Props) {
             </span>
           </span>
         </label>
-      ))}
+        );
+      })}
     </fieldset>
   );
 }

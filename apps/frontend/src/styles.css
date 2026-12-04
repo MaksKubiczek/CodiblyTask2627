@@ -20,9 +20,9 @@
   --radius: 12px;
 
   /* Fuel mix: clean sources in colour, the rest in greys (validated for colour-blind separation). */
-  --fuel-wind: #257de0;
+  --fuel-wind: #00b894;
   --fuel-solar: #f2a600;
-  --fuel-hydro: #00b894;
+  --fuel-hydro: #257de0;
   --fuel-biomass: #008a17;
   --fuel-nuclear: #6a4ce2;
   --fuel-gas: #59605c;
@@ -60,9 +60,9 @@
   --info-soft: #182b40;
   --shadow: none;
 
-  --fuel-wind: #338ced;
+  --fuel-wind: #00a888;
   --fuel-solar: #d28e05;
-  --fuel-hydro: #00a888;
+  --fuel-hydro: #338ced;
   --fuel-biomass: #0aac23;
   --fuel-nuclear: #9887ef;
   --fuel-gas: #8a938e;
@@ -797,4 +797,117 @@ a {
   .clean-share strong {
     font-size: 1.8rem;
   }
+}
+
+/* ---------- Skeleton loading ---------- */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skeleton-group {
+  display: grid;
+  gap: 10px;
+}
+.skeleton-cards {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.skeleton-tiles {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.skeleton {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  animation: skeleton-fade-in 0.3s ease both;
+}
+.skeleton-row {
+  grid-template-columns: 90px 1fr;
+  align-items: center;
+  min-height: 66px;
+}
+.skeleton-card {
+  min-height: 130px;
+}
+.skeleton-tile {
+  min-height: 170px;
+}
+.skeleton-line {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-line-short {
+  width: 60%;
+}
+.skeleton-line-bar {
+  height: 22px;
+  margin-top: auto;
+}
+.skeleton-tile .skeleton-line-short {
+  height: 28px;
+  width: 45%;
+}
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@keyframes skeleton-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line,
+  .skeleton,
+  .spinner {
+    animation: none;
+  }
+}
+@media (max-width: 860px) {
+  .skeleton-tiles {
+    grid-template-columns: 1fr;
+  }
+}
+.error-reference {
+  display: block;
+  font-weight: 400;
+  opacity: 0.8;
+  margin-top: 2px;
+}
+.charger-card.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.charger-card.is-disabled:hover {
+  border-color: var(--border);
+}
+.badge-unavailable {
+  background: var(--danger-soft);
+  color: var(--danger);
+  justify-self: start;
+}
+.alternatives {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 0.9rem;
 }

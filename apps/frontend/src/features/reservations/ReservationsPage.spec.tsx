@@ -57,6 +57,19 @@ describe('ReservationsPage', () => {
     expect(cancel).not.toHaveBeenCalled();
   });
 
+  it('shows placeholder rows under the page title while loading', async () => {
+    let finish: (value: Reservation[]) => void = () => {};
+    vi.spyOn(api, 'getMyReservations').mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+
+    expect(screen.getByRole('heading', { name: 'My reservations' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
+
+    finish([base]);
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('invites to book when there are no reservations', async () => {
     vi.spyOn(api, 'getMyReservations').mockResolvedValue([]);
     const onBook = vi.fn();

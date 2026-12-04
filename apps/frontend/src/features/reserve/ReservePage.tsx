@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../../api/client';
-import type { Reservation, TimeRange } from '../../api/types';
-import { ErrorMessage, Loading } from '../../components/feedback';
+import type { AvailabilityResponse, Charger, Reservation, TimeRange } from '../../api/types';
+import { ErrorMessage, Skeleton } from '../../components/feedback';
 import { useI18n } from '../../i18n/i18n';
 import type { MessageKey } from '../../i18n/messages';
 import { checkDraft, MAX_DAYS_AHEAD, RESERVATION_HOURS, type DraftError } from '../../lib/reservation-rules';
@@ -15,6 +15,12 @@ interface Props {
   /** Pre-filled from the charging window recommendation. */
   draft?: ReservationDraft;
   onShowReservations: () => void;
+}
+
+/** A charger that can be booked: chosen by the user if possible, otherwise the first available one. */
+function bookableCharger(chargers: Charger[] | undefined, chosenId: string | undefined): string | undefined {
+  const chosen = chargers?.find((c) => c.id === chosenId && c.status === 'AVAILABLE');
+  return chosen?.id ?? chargers?.find((c) => c.status === 'AVAILABLE')?.id;
 }
 
 function conflictsOf(error: unknown): TimeRange[] {
@@ -39,6 +45,13 @@ export function ReservePage({ draft, onShowReservations }: Props) {
   const [booked, setBooked] = useState<Reservation>();
   const [submitting, setSubmitting] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [alternatives, setAlternatives] = useState<AvailabilityResponse['chargers']>();
+  // One key per booking attempt: a double click or a repeated submit of the same form
+  // reuses it, so the server creates the reservation only once. Any change of the form
+  // (charger, start, duration) or a successful booking starts a new attempt.
+  const idempotencyKey = useRef(crypto.randomUUID());
+  // Guards against a second submit before React has re-rendered the disabled button.
+  const inFlight = useRef(false);
 
   // Keep "now" fresh so past hours grey out while the page is open.
   useEffect(() => {
@@ -46,7 +59,7 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     return () => clearInterval(timer);
   }, []);
 
-  const selectedId = chargerId ?? chargers.data?.[0]?.id;
+  const selectedId = bookableCharger(chargers.data, chargerId);
   const charger = chargers.data?.find((c) => c.id === selectedId);
   const weekEnd = addDays(weekStart, 7);
 
@@ -75,15 +88,33 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     setClientError(null);
     setSubmitError(undefined);
     setBooked(undefined);
+    setAlternatives(undefined);
+  }
+
+  /** The form changed: the next submit is a new booking with a new idempotency key. */
+  function startNewAttempt() {
+    resetFeedback();
+    idempotencyKey.current = crypto.randomUUID();
+  }
+
+  /** After "slot taken" or "charger unavailable": which other chargers are free at that time. */
+  async function loadAlternatives(startsAt: string, forHours: number, excludeId: string) {
+    try {
+      const availability = await api.getAvailability(startsAt, forHours);
+      setAlternatives(availability.chargers.filter((c) => c.available && c.chargerId !== excludeId));
+    } catch {
+      // Suggestions are a convenience; the error message itself is already shown.
+    }
   }
 
   function pick(date: Date) {
-    resetFeedback();
+    startNewAttempt();
     setStartValue(toDateTimeLocal(date));
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (inFlight.current) return;
     resetFeedback();
     const current = new Date();
     setNow(current);
@@ -91,18 +122,25 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     const violation = checkDraft(start, hours, current);
     if (violation) return setClientError(violation);
 
+    inFlight.current = true;
     setSubmitting(true);
+    const startsAt = start!.toISOString();
     try {
-      setBooked(await api.createReservation({ chargerId: selectedId, startsAt: start!.toISOString(), hours }));
+      setBooked(await api.createReservation({ chargerId: selectedId, startsAt, hours }, idempotencyKey.current));
+      idempotencyKey.current = crypto.randomUUID();
     } catch (error) {
       setSubmitError(error);
+      if (error instanceof ApiError && (error.code === 'SLOT_TAKEN' || error.code === 'CHARGER_UNAVAILABLE')) {
+        void loadAlternatives(startsAt, hours, selectedId);
+      }
+      if (error instanceof ApiError && error.code === 'CHARGER_UNAVAILABLE') chargers.reload();
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
       setRefresh((v) => v + 1);
     }
   }
 
-  if (chargers.loading && !chargers.data) return <Loading />;
   if (chargers.error !== undefined) return <ErrorMessage error={chargers.error} onRetry={chargers.reload} />;
 
   const conflicts = conflictsOf(submitError);
@@ -111,14 +149,18 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     <section className="section" aria-labelledby="reserve-title">
       <h2 id="reserve-title">{t('reserve.title')}</h2>
 
-      <ChargerPicker
-        chargers={chargers.data ?? []}
-        selectedId={selectedId}
-        onSelect={(id) => {
-          resetFeedback();
-          setChargerId(id);
-        }}
-      />
+      {chargers.data ? (
+        <ChargerPicker
+          chargers={chargers.data}
+          selectedId={selectedId}
+          onSelect={(id) => {
+            startNewAttempt();
+            setChargerId(id);
+          }}
+        />
+      ) : (
+        <Skeleton variant="card" count={5} />
+      )}
 
       <h3 className="step-title">{t('reserve.chooseTime')}</h3>
       <div className="reserve-layout">
@@ -132,7 +174,7 @@ export function ReservePage({ draft, onShowReservations }: Props) {
               min={toDateTimeLocal(ceilToMinutes(now, 15))}
               value={startValue}
               onChange={(e) => {
-                resetFeedback();
+                startNewAttempt();
                 setStartValue(e.target.value);
                 const picked = fromDateTimeLocal(e.target.value);
                 if (picked) setWeekStart(startOfWeek(picked));
@@ -145,7 +187,7 @@ export function ReservePage({ draft, onShowReservations }: Props) {
             <select
               value={hours}
               onChange={(e) => {
-                resetFeedback();
+                startNewAttempt();
                 setHours(Number(e.target.value));
               }}
             >
@@ -177,6 +219,30 @@ export function ReservePage({ draft, onShowReservations }: Props) {
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {alternatives && (
+                <div className="alternatives">
+                  {alternatives.length === 0 ? (
+                    <span>{t('reserve.noAlternatives')}</span>
+                  ) : (
+                    <>
+                      <span>{t('reserve.alternatives')}</span>
+                      {alternatives.map((alternative) => (
+                        <button
+                          key={alternative.chargerId}
+                          type="button"
+                          className="button button-small"
+                          onClick={() => {
+                            startNewAttempt();
+                            setChargerId(alternative.chargerId);
+                          }}
+                        >
+                          {alternative.code}
+                        </button>
+                      ))}
+                    </>
+                  )}
                 </div>
               )}
             </div>

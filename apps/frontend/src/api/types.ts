@@ -33,6 +33,8 @@ export interface Slot {
 
 export interface ChargingWindowResponse extends DataFreshness {
   hours: number;
+  /** The UK day the search was limited to, or null for the next 48 hours. */
+  date: string | null;
   start: string;
   end: string;
   cleanShare: number;
@@ -57,6 +59,14 @@ export interface Charger {
   longitude: number;
   powerKw: number;
   connectorType: ConnectorType;
+  /** OUT_OF_SERVICE chargers are listed but cannot be booked. */
+  status: 'AVAILABLE' | 'OUT_OF_SERVICE';
+}
+
+export interface AvailabilityResponse {
+  startsAt: string;
+  endsAt: string;
+  chargers: { chargerId: string; code: string; available: boolean; reason: 'RESERVED' | 'OUT_OF_SERVICE' | null }[];
 }
 
 export interface TimeRange {
@@ -98,4 +108,5 @@ export interface ApiErrorBody {
   code: string;
   message: string;
   details?: unknown;
+  requestId?: string;
 }

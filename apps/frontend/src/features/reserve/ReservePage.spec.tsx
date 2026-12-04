@@ -5,8 +5,9 @@ import { renderWithI18n } from '../../test/render';
 import { ReservePage } from './ReservePage';
 
 const chargers: Charger[] = [
-  { id: 'c1', code: 'LDN-01', name: "King's Cross", address: 'York Way', city: 'London', latitude: 0, longitude: 0, powerKw: 150, connectorType: 'CCS' },
-  { id: 'c2', code: 'MAN-01', name: 'Piccadilly', address: 'Store Street', city: 'Manchester', latitude: 0, longitude: 0, powerKw: 22, connectorType: 'TYPE2' },
+  { id: 'c0', code: 'LDN-00', name: 'Closed', address: 'Somewhere', city: 'London', latitude: 0, longitude: 0, powerKw: 50, connectorType: 'CCS', status: 'OUT_OF_SERVICE' },
+  { id: 'c1', code: 'LDN-01', name: "King's Cross", address: 'York Way', city: 'London', latitude: 0, longitude: 0, powerKw: 150, connectorType: 'CCS', status: 'AVAILABLE' },
+  { id: 'c2', code: 'MAN-01', name: 'Piccadilly', address: 'Store Street', city: 'Manchester', latitude: 0, longitude: 0, powerKw: 22, connectorType: 'TYPE2', status: 'AVAILABLE' },
 ];
 
 // 10:00 two days from now: always in the future and never crossing midnight, whenever the test runs.
@@ -36,12 +37,74 @@ describe('ReservePage', () => {
     await user.click(await screen.findByRole('radio', { name: /MAN-01/ }));
     await user.click(screen.getByRole('button', { name: 'Book' }));
 
-    expect(create).toHaveBeenCalledWith({ chargerId: 'c2', startsAt: draft.startsAt, hours: 2 });
+    expect(create).toHaveBeenCalledWith({ chargerId: 'c2', startsAt: draft.startsAt, hours: 2 }, expect.any(String));
     expect(await screen.findByText(/Booked MAN-01 Piccadilly/)).toBeInTheDocument();
+  });
+
+  it('does not offer an out-of-service charger', async () => {
+    mockApi();
+    renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    const closed = await screen.findByRole('radio', { name: /LDN-00/ });
+    expect(closed).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /LDN-01/ })).toBeChecked();
+    expect(screen.getByText('Out of service')).toBeInTheDocument();
+  });
+
+  it('sends one booking for a double click', async () => {
+    mockApi();
+    let finish: (value: Reservation) => void = () => {};
+    const create = vi.spyOn(api, 'createReservation').mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+
+    const book = await screen.findByRole('button', { name: 'Book' });
+    await user.dblClick(book);
+    finish({ ...({} as Reservation), charger: { id: 'c1', code: 'LDN-01', name: '', city: '' }, startsAt: draft.startsAt, endsAt: draft.startsAt });
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Booked LDN-01/)).toBeInTheDocument();
+  });
+
+  it('repeats a failed attempt with the same idempotency key and uses a new one after a change', async () => {
+    mockApi();
+    const create = vi.spyOn(api, 'createReservation').mockRejectedValue(new ApiError(0, 'NETWORK_ERROR', 'offline'));
+    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+
+    const book = await screen.findByRole('button', { name: 'Book' });
+    await user.click(book);
+    await screen.findByText(/Cannot reach the server/);
+    await user.click(book);
+    expect(create.mock.calls[1][1]).toBe(create.mock.calls[0][1]);
+
+    await user.selectOptions(screen.getByLabelText('Duration'), '3');
+    await user.click(book);
+    expect(create.mock.calls[2][1]).not.toBe(create.mock.calls[0][1]);
+  });
+
+  it('suggests free chargers when the slot is taken and switches to one', async () => {
+    mockApi();
+    vi.spyOn(api, 'createReservation').mockRejectedValue(new ApiError(409, 'SLOT_TAKEN', 'taken', { conflicts: [] }));
+    const availability = vi.spyOn(api, 'getAvailability').mockResolvedValue({
+      startsAt: draft.startsAt,
+      endsAt: draft.startsAt,
+      chargers: [
+        { chargerId: 'c0', code: 'LDN-00', available: false, reason: 'OUT_OF_SERVICE' },
+        { chargerId: 'c1', code: 'LDN-01', available: false, reason: 'RESERVED' },
+        { chargerId: 'c2', code: 'MAN-01', available: true, reason: null },
+      ],
+    });
+    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Book' }));
+
+    expect(availability).toHaveBeenCalledWith(draft.startsAt, 2);
+    await user.click(await screen.findByRole('button', { name: 'MAN-01' }));
+    expect(screen.getByRole('radio', { name: /MAN-01/ })).toBeChecked();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('explains a taken slot and lists the conflicting bookings', async () => {
     mockApi();
+    vi.spyOn(api, 'getAvailability').mockResolvedValue({ startsAt: '', endsAt: '', chargers: [] });
     vi.spyOn(api, 'createReservation').mockRejectedValue(
       new ApiError(409, 'SLOT_TAKEN', 'taken', { conflicts: [{ startsAt: draft.startsAt, endsAt: new Date(start.getTime() + 3_600_000).toISOString() }] }),
     );
