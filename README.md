@@ -51,8 +51,9 @@ apps/
       energy/              energy mix + charging window feature
         domain/            pure calculation logic (no framework, no I/O)
       chargers/            charger list and occupancy
-      reservations/        create, list, cancel reservations
+      reservations/        create, list, change, cancel reservations
         domain/            pure reservation rules
+      notifications/       email (Resend) and SMS ports, message and .ics content
       health/              health check
       prisma/              database client module
     test/                  end-to-end tests (real database)
@@ -60,11 +61,12 @@ apps/
     src/
       api/                 typed API client, response types, anonymous client id
       i18n/                English and Polish texts, formatters
-      lib/                 pure helpers: dates, calendar layout, CSV/ICS export, client-side rules
+      lib/                 pure helpers: dates, calendar layout, CSV/ICS export, client-side rules,
+                           hash routes with parameters, contact checks, distances and map projection
       features/
         energy/            daily mix cards, forecast chart, charging window
-        reserve/           charger picker, booking form, week calendar
-        reservations/      my reservations, cancel, export
+        reserve/           charger map and picker, booking / change form, week calendar
+        reservations/      my reservations, change, cancel, export
 docker-compose.yml         local PostgreSQL
 ```
 
@@ -107,6 +109,9 @@ In development Vite proxies `/api` to `http://localhost:3000`, so the frontend n
 | `PORT` | no | HTTP port, default `3000`. |
 | `CORS_ORIGINS` | no | Comma-separated allowed origins, default `http://localhost:5173`. |
 | `CARBON_INTENSITY_API_URL` | no | Default `https://api.carbonintensity.org.uk`. |
+| `APP_URL` | no | Public frontend URL used in links in emails. Default: the first `CORS_ORIGINS` entry. |
+| `RESEND_API_KEY` | no | [Resend](https://resend.com) API key (`re_…`). Without it, emails are only written to the log. |
+| `MAIL_FROM` | no | Email sender, default `Clean Charge <onboarding@resend.dev>` (Resend's test sender: delivers only to the Resend account's own address; use a verified domain for real users). |
 
 Configuration is validated at startup; a misconfigured deploy fails fast with a readable message.
 
@@ -140,7 +145,8 @@ the secrets:
 
 - `DATABASE_URL`: Neon **pooled** connection string (host with `-pooler`);
 - `DIRECT_URL`: Neon **direct** connection string (same host without `-pooler`), used by migrations;
-- `CORS_ORIGINS`: the frontend URL, e.g. `https://codibly-task-2627.vercel.app`.
+- `CORS_ORIGINS`: the frontend URL, e.g. `https://codibly-task-2627.vercel.app`;
+- optional `RESEND_API_KEY` and `MAIL_FROM` to send real email confirmations.
 
 The build installs dependencies, compiles the API, applies new migrations (`prisma migrate deploy`) and runs the
 idempotent seed; the service starts with `node apps/backend/dist/main.js` and Render checks `GET /health`. Pushes to
@@ -227,7 +233,8 @@ once and stores, see [Design decisions](#database)).
 | Endpoint | Description |
 |---|---|
 | `GET /api/reservations` | The client's reservations (active and cancelled), soonest first |
-| `POST /api/reservations` | Create: `{ "chargerId": "uuid", "startsAt": "2026-12-04T10:00:00Z", "hours": 3 }` → `201`. Optional **`Idempotency-Key`** header (see below). |
+| `POST /api/reservations` | Create: `{ "chargerId": "uuid", "startsAt": "2026-12-04T10:00:00Z", "hours": 3 }` → `201`. Optional `contactEmail` and `contactPhone` (international format; spaces, dashes and a `00` prefix are normalised, e.g. `"+48 600 700 800"` → `"+48600700800"`). Optional **`Idempotency-Key`** header (see below). |
+| `PATCH /api/reservations/{id}` | Change an **upcoming** reservation: `{ "startsAt": "…", "hours": 2, "chargerId"?: "uuid" }` → `200`. Atomic: if the new time is taken, the reservation stays as it was (`409 SLOT_TAKEN`). |
 | `DELETE /api/reservations/{id}` | Cancel (kept as `CANCELLED`); idempotent → `200` |
 
 ```json
@@ -240,9 +247,15 @@ once and stores, see [Design decisions](#database)).
   "status": "ACTIVE",
   "state": "UPCOMING",
   "createdAt": "…",
-  "cancelledAt": null
+  "cancelledAt": null,
+  "contact": { "email": "driver@example.com", "phone": null }
 }
 ```
+
+**Notifications.** When a reservation with a contact is created, changed or cancelled, the user gets an email with
+the details and an `.ics` attachment (a 30-minute reminder; a change updates and a cancellation removes the same
+calendar event). An SMS text is prepared too, but only logged: no SMS provider is connected (see
+[Design decisions](#notifications)). Delivery never delays or fails the request.
 
 `state` is derived from the status and the current time: `UPCOMING`, `ONGOING`, `COMPLETED` or `CANCELLED`.
 
@@ -285,6 +298,7 @@ Every response has an `X-Request-Id` header (the client's own, if it sends a val
 | 409 | `SLOT_TAKEN` | the charger is already reserved for part of the time; `details.conflicts` lists the taken slots |
 | 409 | `RESERVATION_ENDED` | cancelling a reservation that has already ended |
 | 409 | `CHARGER_UNAVAILABLE` | the charger is out of service |
+| 409 | `RESERVATION_NOT_EDITABLE` | changing a reservation that is ongoing, finished or cancelled |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | the `Idempotency-Key` was already used for a different booking |
 | 422 | `DATE_OUT_OF_RANGE` | charging window `date` is not today, tomorrow or the day after |
 | 422 | `START_IN_PAST` / `START_NOT_ALIGNED` / `TOO_FAR_AHEAD` / `INVALID_DURATION` | reservation rule broken |
@@ -305,12 +319,16 @@ One page with three tabs (the tab is kept in the URL hash, so reload and the bac
    48 hours or one day (today / tomorrow / day after), get the start, end
    and average clean share, highlighted on a 48-hour forecast chart (hover a bar for its value). "Book a charger for
    this time" opens the booking form already filled in.
-2. **Book a charger**: charger cards (power, connector; out-of-service ones are greyed out), a booking form and a
-   **week calendar** of the selected
-   charger showing booked slots, your own bookings and the current selection. Clicking a free hour sets the start.
-   Weeks can be browsed up to the 30-day booking limit.
-3. **My reservations**: upcoming and history, state badges, cancel with confirmation, export to calendar (`.ics`)
-   and CSV.
+2. **Book a charger**: a **map of Great Britain** with the chargers (London has an enlarged inset; click a dot to
+   choose) next to charger cards (power, connector; out-of-service ones are greyed out). **"Nearest to me"** asks the
+   browser for the location, sorts the cards by distance and selects the nearest available charger. Then a booking
+   form with optional **email / phone for notifications** (checked as you type them, remembered on this device only
+   if you tick it) and a **week calendar** of the selected charger showing booked slots, your own bookings and the
+   current selection. Clicking a free hour sets the start. Weeks can be browsed up to the 30-day booking limit.
+   **Copy link** shares the form as it is: `#/reserve?charger=LDN-01&start=…&hours=3` opens it filled in.
+3. **My reservations**: upcoming and history, state badges, contact details, **change** (opens the booking form in
+   edit mode: pick another time or charger, the reservation's own slot does not block it), cancel with confirmation,
+   export to calendar (`.ics` with a 30-minute reminder) and CSV.
 
 Errors are shown next to what caused them, in the user's language, from the API's error `code`. A taken slot lists the
 conflicting bookings and offers the chargers that are free at that time (one click switches to it). While data loads,
@@ -388,10 +406,21 @@ the user gets instant feedback; the backend stays the source of truth.
 - **Feature folders** (`features/energy`, `features/reserve`, `features/reservations`) with pure helpers in `lib/`,
   so logic such as the calendar layout or the ICS export is tested without rendering anything.
 - **One typed API client** (`api/client.ts`), the frontend's request pipeline: adds `X-Client-Id` and (for bookings)
-  `Idempotency-Key`, aborts after 20 s (`TIMEOUT`), retries **idempotent** requests (GET, DELETE) once on a network
-  error or 502/503/504 (a free-tier server waking up), never retries a POST on its own, and turns error bodies into an
+  `Idempotency-Key`, aborts after 60 s (`TIMEOUT`), retries **idempotent** requests (GET, DELETE) once on a network
+  error or 502/503/504 (a free-tier server waking up), never retries a POST or PATCH on its own, and turns error bodies into an
   `ApiError` with the stable `code` and the request id (shown as an error reference for server errors). The UI never
   parses responses itself.
+- **Routing with parameters, without a router library.** The page and the booking values live in the URL hash
+  (`#/reserve?charger=…&start=…&hours=…`, `&edit=<id>` for a change), so links can be shared and bookmarked. Values
+  from the address bar are untrusted: each is checked (code format, real date, 1–6 hours, UUID) and invalid ones are
+  dropped.
+- **Map without a map library.** The chargers are in a handful of cities, so a simplified coastline (about 120
+  points) drawn as SVG with an equirectangular projection is enough; no tiles, no API key, no third-party requests,
+  and it follows the theme. London's chargers are kilometres apart, so they get an enlarged inset instead of
+  overlapping dots. The map is a mouse shortcut: the cards next to it are the accessible control.
+- **Location stays in the browser.** "Nearest to me" uses the browser's geolocation once, on request, with low
+  accuracy (a city is enough), and computes great-circle distances locally; the position is never sent to the server
+  or stored. A denied or failed request is explained and the list keeps its order.
 - **Anonymous identity.** A random UUID is created on the first visit and kept in `localStorage`; "my reservations" are
   the reservations of this browser.
 - **Time zones.** Energy days are UK calendar days (labelled by date). All times are shown in the user's own time
@@ -440,8 +469,30 @@ the user gets instant feedback; the backend stays the source of truth.
   "is this slot free?" check in the UI need.
 - **Rules as pure functions** (`reservations/domain`), with the current time injected, so every edge (exactly now,
   one minute in the past, the 30-day limit) is unit tested without a database.
+- **Changing a reservation is one atomic update**, not cancel + create. The update runs in a transaction with the
+  same charger lock and is conditional (`WHERE status = 'ACTIVE' AND starts_at > now`), so a reservation that started
+  or was cancelled in the meantime is not moved; the exclusion constraint checks the new time against **other**
+  reservations only (a row never conflicts with itself), so moving a booking by an hour onto part of its own old slot
+  works. If the new slot is taken, nothing changes: the user never ends up with neither the old nor the new booking.
+  Only upcoming reservations can be changed (`RESERVATION_NOT_EDITABLE`); an ongoing one can still be cancelled.
 - **Shared HTTP setup.** `configureApp()` (prefix `/api`, CORS incl. the `X-Client-Id` header) is used both by
   `main.ts` and by the e2e tests, so tests hit exactly the production routes.
+
+### Notifications
+
+- **Optional contact, validated on both sides.** Email and phone are optional. The phone must be international
+  (E.164, `+` and the country code), because the app serves the UK and users from abroad; spaces, dashes, brackets
+  and a `00` prefix are normalised. The database repeats the format as a `CHECK` constraint.
+- **Ports and adapters.** The service talks to an `EmailSender` and an `SmsSender` interface. Email goes through
+  **Resend's HTTP API with plain `fetch`** (no SDK, one small class); without `RESEND_API_KEY`, a log adapter writes the
+  message to the log instead, which is also what runs locally and in tests. SMS has only the log adapter: a provider
+  such as Twilio costs money per message and needs a verified sender, so it is left as one class to add, with the
+  message text already prepared and tested.
+- **Best effort, never in the way.** Notifications are sent after the database commit and are not awaited by the
+  request; a failing provider is logged and never turns a successful booking into an error.
+- **Privacy in logs.** Addresses are masked (`m***@example.com`, `+486***00`).
+- **Calendar-friendly.** Every email carries an `.ics` event with a stable UID, so a change updates and a cancellation
+  (`METHOD:CANCEL`) removes the same event in the user's calendar; the event has a 30-minute reminder.
 
 ## Testing
 
@@ -460,9 +511,11 @@ database).
 | Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds**, **double click with one `Idempotency-Key` → one reservation (201 + replayed 200)**, key reused for another booking → 422, out-of-service charger → 409, availability, malformed JSON → `INVALID_JSON` with request id |
 | HTTP pipeline | Consistency of every error, also those the app does not raise itself | request id generated / echoed / unsafe one replaced, API errors kept, crash → generic 500 without leaking the message, unknown route → `NOT_FOUND`, malformed JSON → `INVALID_JSON` |
 | e2e | The app boots and talks to the real database | `GET /health` |
-| Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping and only active bookings, client-side booking rules |
+| Notifications | Wrong text or a broken calendar file reaches the user's inbox | email text in UK time, HTML escaping, `.ics` with UID, reminder and `METHOD:CANCEL`, SMS length, masked logs, Resend request (auth, base64 attachment) and error, nothing sent without a contact, a failing channel does not fail the others |
+| Contact and change (HTTP + e2e) | Bad data must not get in; a change must not lose a booking | email/phone normalised and rejected with precise messages, contact not accepted on a change, change to an overlapping-own slot, to another charger, onto a taken slot (stays unchanged), out-of-service charger, someone else's, cancelled → `RESERVATION_NOT_EDITABLE` |
+| Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping, reminder and only active bookings, client-side booking rules, URL parameters (round trip, invalid values dropped), contact checks and normalisation, great-circle distances and the map projection |
 | Frontend API client | Every screen relies on it | `X-Client-Id` sent and kept, `Idempotency-Key` sent, read retried once on 503, booking never retried, timeout, request id kept, error body → `ApiError` with code and details, network error, non-JSON error page |
-| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, cancel with/without confirmation, empty state |
+| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, cancel with/without confirmation, empty state, contact sent normalised and remembered on request, invalid phone stopped before sending, charger filled in from a shared link, change sent as PATCH without blocking its own slot, a reservation that can no longer be changed, map click selects (not an out-of-service charger), "nearest to me" sorts and selects, denied location explained |
 | Translations | A missing Polish text or placeholder would show up as a bug | every key translated, same placeholders in both languages, locale number formats |
 
 The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids ~20 days ahead and
@@ -494,6 +547,11 @@ Beyond the requirements (the list will grow):
 - **Week calendar** of a charger: booked slots, own bookings, current selection, click a free hour to book it.
 - **Export** of reservations to a calendar (`.ics`, opens in Google Calendar / Outlook / Apple Calendar) and to CSV.
 - Numbers table for the energy mix (exact values, also an accessible alternative to the chart).
+- **Email confirmations** (Resend) with a calendar event and a reminder, for bookings, changes and cancellations;
+  SMS prepared behind the same interface.
+- **Change a reservation** (time and/or charger) atomically instead of cancelling and booking again.
+- **Map of chargers** (hand-made SVG with a London inset) and **"nearest to me"** sorting by distance.
+- **Shareable booking links** (`Copy link`), also used to open a reservation for changes.
 
 ## Status and changelog
 
@@ -507,6 +565,12 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ configured (Render + Vercel) |
 
 **Changelog** (newest first):
+
+- **Notifications, changes, map.** Optional email / phone on bookings (validated, normalised, DB check); email
+  confirmations through Resend with an `.ics` event (reminder, update, cancel), SMS port logged; `PATCH` to change an
+  upcoming reservation atomically, with a "Change" button and edit mode in the UI; booking links with parameters and
+  "Copy link"; reminder in the exported `.ics`; SVG map of chargers with a London inset; "nearest to me" with
+  geolocation that stays in the browser.
 
 - **Deployment.** Render Blueprint for the API (migrations and seed in the build, health check), Vercel config for
   the SPA, Node 22.12+ required, frontend ready for cold starts (60 s timeout, "server is waking up" hint).
