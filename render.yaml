@@ -1,0 +1,42 @@
+# Render Blueprint for the backend API (Dashboard → New → Blueprint → this repository).
+# The database is not created here: the app uses an existing Neon PostgreSQL database,
+# whose connection strings are entered as secrets when the Blueprint is applied.
+services:
+  - type: web
+    name: codibly-ev-api
+    runtime: node
+    region: frankfurt
+    plan: free
+    branch: main
+    autoDeploy: true
+    # Redeploy only when something the backend depends on changes.
+    buildFilter:
+      paths:
+        - apps/backend/**
+        - package.json
+        - package-lock.json
+        - render.yaml
+    # npm 11: npm 10 has a known crash with workspaces. Dev dependencies are needed for the
+    # build (TypeScript, Nest CLI) and for the Prisma CLI that applies migrations and the seed.
+    # Migrations run during the build because pre-deploy commands are not available on the
+    # free plan; `migrate deploy` only applies new migrations, and the seed is idempotent.
+    buildCommand: >-
+      npx --yes npm@11 ci --include=dev &&
+      npm run build -w @codibly/backend &&
+      npm run db:migrate -w @codibly/backend &&
+      npm run db:seed -w @codibly/backend
+    # Started with node directly (not through npm) so the process receives SIGTERM on redeploys.
+    startCommand: node apps/backend/dist/main.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Neon pooled connection string (host with -pooler), used by the app.
+      - key: DATABASE_URL
+        sync: false
+      # Neon direct connection string (host without -pooler), used by Prisma migrations.
+      - key: DIRECT_URL
+        sync: false
+      # The frontend origin, e.g. https://codibly-task-2627.vercel.app (comma-separated if several).
+      - key: CORS_ORIGINS
+        sync: false
