@@ -68,6 +68,9 @@ model Reservation {
   /// Client-generated key of the booking request (Idempotency-Key header). A repeated request
   /// with the same key (double click, network retry) returns this reservation instead of a new one.
   idempotencyKey String?        @map("idempotency_key") @db.VarChar(64)
+  /// Optional contact for booking confirmations (email) and, later, SMS reminders (E.164 phone).
+  contactEmail   String?        @map("contact_email") @db.VarChar(254)
+  contactPhone   String?        @map("contact_phone") @db.VarChar(16)
 
   charger Charger @relation(fields: [chargerId], references: [id], onDelete: Restrict)
 

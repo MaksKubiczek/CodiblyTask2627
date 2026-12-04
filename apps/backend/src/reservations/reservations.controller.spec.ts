@@ -16,6 +16,7 @@ describe('ReservationsController (HTTP)', () => {
     listForOwner: vi.fn().mockResolvedValue([]),
     create: vi.fn().mockResolvedValue({ reservation: { id: 'r1' }, replayed: false }),
     cancel: vi.fn().mockResolvedValue({ id: 'r1', status: 'CANCELLED' }),
+    reschedule: vi.fn().mockResolvedValue({ id: 'r1' }),
   };
 
   beforeAll(async () => {
@@ -83,6 +84,57 @@ describe('ReservationsController (HTTP)', () => {
     ])('rejects %s with 400', async (_, body, message) => {
       const response = await post(body).expect(400);
       expect(response.body).toMatchObject({ code: 'VALIDATION_FAILED' });
+      expect(response.body.message).toContain(message);
+    });
+  });
+
+  describe('contact details', () => {
+    it('normalises the email and the phone number', async () => {
+      await post({ ...valid, contactEmail: '  Maks@Example.COM ', contactPhone: '+48 (600) 700-800' }).expect(201);
+      expect(service.create).toHaveBeenLastCalledWith(
+        clientId,
+        { ...valid, contactEmail: 'maks@example.com', contactPhone: '+48600700800' },
+        undefined,
+      );
+    });
+
+    it('turns a 00 prefix into + and treats empty values as not given', async () => {
+      await post({ ...valid, contactEmail: '', contactPhone: '0044 7700 900123' }).expect(201);
+      const dto = service.create.mock.lastCall?.[1];
+      expect(dto).toMatchObject({ contactPhone: '+447700900123' });
+      expect(dto.contactEmail).toBeUndefined();
+    });
+
+    it.each([
+      ['an invalid email', { contactEmail: 'maks@' }, 'contactEmail must be a valid email address'],
+      ['a too long email', { contactEmail: `${'a'.repeat(250)}@x.io` }, 'contactEmail must be at most 254 characters'],
+      ['a phone without a country code', { contactPhone: '600 700 800' }, 'contactPhone must be an international phone number'],
+      ['a phone with letters', { contactPhone: '+48 600 CALL ME' }, 'contactPhone must be an international phone number'],
+      ['a too short phone', { contactPhone: '+48 600' }, 'contactPhone must be an international phone number'],
+    ])('rejects %s with 400', async (_, extra, message) => {
+      const response = await post({ ...valid, ...extra }).expect(400);
+      expect(response.body.message).toContain(message);
+    });
+  });
+
+  describe('PATCH /reservations/:id', () => {
+    const id = '0b6f3c1e-2d4a-4f5b-8c7d-9e0f1a2b3c4d';
+    const patch = (body: object) =>
+      request(app.getHttpServer()).patch(`/reservations/${id}`).set('X-Client-Id', clientId).send(body);
+
+    it('moves the reservation of the client', async () => {
+      const body = { startsAt: '2026-12-05T10:00:00Z', hours: 3 };
+      await patch(body).expect(200, { id: 'r1' });
+      expect(service.reschedule).toHaveBeenCalledWith(clientId, id, body);
+    });
+
+    it.each([
+      ['missing startsAt', { hours: 2 }, 'startsAt is required'],
+      ['missing hours', { startsAt: '2026-12-05T10:00:00Z' }, 'hours is required'],
+      ['an invalid charger', { startsAt: '2026-12-05T10:00:00Z', hours: 2, chargerId: 'x' }, 'chargerId must be a UUID'],
+      ['contact changes', { startsAt: '2026-12-05T10:00:00Z', hours: 2, contactEmail: 'a@b.io' }, 'property contactEmail should not exist'],
+    ])('rejects %s with 400', async (_, body, message) => {
+      const response = await patch(body).expect(400);
       expect(response.body.message).toContain(message);
     });
   });

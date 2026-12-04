@@ -9,6 +9,12 @@ export interface EnvironmentVariables {
   CORS_ORIGINS: string[];
   /** Base URL of the GB Carbon Intensity API (overridable for tests or a proxy). */
   CARBON_INTENSITY_API_URL: string;
+  /** Public URL of the frontend, used in links in emails. Default: the first CORS origin. */
+  APP_URL: string;
+  /** Resend API key; without it emails are only logged. */
+  RESEND_API_KEY: string | undefined;
+  /** Sender of emails, e.g. "Clean Charge <bookings@example.com>" (a domain verified in Resend). */
+  MAIL_FROM: string;
 }
 
 const DEFAULT_CARBON_INTENSITY_API_URL = 'https://api.carbonintensity.org.uk';
@@ -41,6 +47,16 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     errors.push('CARBON_INTENSITY_API_URL must be an http(s) URL');
   }
 
+  const rawAppUrl = config['APP_URL'] ?? corsOrigins[0] ?? 'http://localhost:5173';
+  if (typeof rawAppUrl !== 'string' || !/^https?:\/\//.test(rawAppUrl)) {
+    errors.push('APP_URL must be an http(s) URL');
+  }
+
+  const resendApiKey = config['RESEND_API_KEY'];
+  if (resendApiKey !== undefined && resendApiKey !== '' && (typeof resendApiKey !== 'string' || !resendApiKey.startsWith('re_'))) {
+    errors.push('RESEND_API_KEY must be a Resend API key (re_...)');
+  }
+
   if (errors.length > 0) {
     throw new Error(`Invalid environment configuration:\n- ${errors.join('\n- ')}`);
   }
@@ -50,5 +66,9 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     PORT: port,
     CORS_ORIGINS: corsOrigins,
     CARBON_INTENSITY_API_URL: (rawApiUrl as string).replace(/\/+$/, ''),
+    APP_URL: (rawAppUrl as string).replace(/\/+$/, ''),
+    RESEND_API_KEY: (resendApiKey as string | undefined) || undefined,
+    // Resend's shared test sender works without a verified domain (delivers only to the account owner).
+    MAIL_FROM: typeof config['MAIL_FROM'] === 'string' ? config['MAIL_FROM'] : 'Clean Charge <onboarding@resend.dev>',
   };
 }

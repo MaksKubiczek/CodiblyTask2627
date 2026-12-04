@@ -1,5 +1,6 @@
 import { IsDefined, IsInt, IsUUID, Max, Min } from 'class-validator';
 import { IsIsoDateTime } from '../../common/iso-date-time.js';
+import { ContactEmail, ContactPhone } from './contact.js';
 import { MAX_RESERVATION_HOURS, MIN_RESERVATION_HOURS } from '../domain/reservation-rules.js';
 
 export class CreateReservationDto {
@@ -19,4 +20,12 @@ export class CreateReservationDto {
   @Min(MIN_RESERVATION_HOURS, { message: `hours must be at least ${MIN_RESERVATION_HOURS}` })
   @IsInt({ message: 'hours must be a whole number' })
   hours: number;
+
+  /** Optional: where to send the confirmation. */
+  @ContactEmail()
+  contactEmail?: string;
+
+  /** Optional: for SMS notifications (international format). */
+  @ContactPhone()
+  contactPhone?: string;
 }

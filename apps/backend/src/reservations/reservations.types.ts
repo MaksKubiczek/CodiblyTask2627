@@ -11,4 +11,6 @@ export interface ReservationDto {
   state: ReservationState;
   createdAt: string;
   cancelledAt: string | null;
+  /** Contact given for notifications; only ever returned to the owner. */
+  contact: { email: string | null; phone: string | null };
 }

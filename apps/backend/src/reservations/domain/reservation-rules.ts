@@ -20,7 +20,13 @@ export type ReservationStatus = 'ACTIVE' | 'CANCELLED';
 export type ReservationState = 'UPCOMING' | 'ONGOING' | 'COMPLETED' | 'CANCELLED';
 
 export interface RuleViolation {
-  code: 'START_IN_PAST' | 'START_NOT_ALIGNED' | 'TOO_FAR_AHEAD' | 'INVALID_DURATION' | 'RESERVATION_ENDED';
+  code:
+    | 'START_IN_PAST'
+    | 'START_NOT_ALIGNED'
+    | 'TOO_FAR_AHEAD'
+    | 'INVALID_DURATION'
+    | 'RESERVATION_ENDED'
+    | 'RESERVATION_NOT_EDITABLE';
   message: string;
 }
 
@@ -73,6 +79,20 @@ export function checkCancellation(
 ): RuleViolation | null {
   if (reservationState(reservation, now) === 'COMPLETED') {
     return { code: 'RESERVATION_ENDED', message: 'A reservation that has already ended cannot be cancelled.' };
+  }
+  return null;
+}
+
+/**
+ * Whether a reservation may be moved to another time or charger: only before it
+ * starts. An ongoing one can be cancelled (to free the charger), not moved.
+ */
+export function checkReschedule(
+  reservation: { status: ReservationStatus; startsAt: Date; endsAt: Date },
+  now: Date,
+): RuleViolation | null {
+  if (reservationState(reservation, now) !== 'UPCOMING') {
+    return { code: 'RESERVATION_NOT_EDITABLE', message: 'Only upcoming reservations can be changed.' };
   }
   return null;
 }

@@ -171,6 +171,51 @@ describe('Reservations (e2e)', () => {
     expect(response.body).toMatchObject({ code: 'INVALID_JSON', requestId: response.headers['x-request-id'] });
   });
 
+  it('stores the contact details given with a booking', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/reservations')
+      .set('X-Client-Id', alice)
+      .send({ chargerId: chargerA, startsAt: at(80), hours: 1, contactEmail: 'Alice@Example.com', contactPhone: '+44 7700 900123' })
+      .expect(201);
+    expect(response.body.contact).toEqual({ email: 'alice@example.com', phone: '+447700900123' });
+  });
+
+  describe('rescheduling', () => {
+    const move = (clientId: string, id: string, body: object) =>
+      request(app.getHttpServer()).patch(`/api/reservations/${id}`).set('X-Client-Id', clientId).send(body);
+
+    it('moves a reservation, also onto a slot overlapping its own old time', async () => {
+      const { body: created } = await book(alice, chargerA, at(100), 2).expect(201);
+      const moved = await move(alice, created.id, { startsAt: at(101), hours: 3 }).expect(200);
+      expect(moved.body).toMatchObject({ id: created.id, startsAt: at(101), endsAt: at(104), hours: 3, charger: { id: chargerA } });
+
+      // The old time is free again, the new one is taken.
+      await book(bob, chargerA, at(100), 1).expect(201);
+      expect((await book(bob, chargerA, at(103), 1).expect(409)).body.code).toBe('SLOT_TAKEN');
+    });
+
+    it('moves a reservation to another charger', async () => {
+      const { body: created } = await book(alice, chargerA, at(110), 1).expect(201);
+      const moved = await move(alice, created.id, { chargerId: chargerB, startsAt: at(110), hours: 1 }).expect(200);
+      expect(moved.body.charger.id).toBe(chargerB);
+    });
+
+    it("refuses a taken slot, an out-of-service charger, someone else's or a cancelled reservation", async () => {
+      const { body: created } = await book(alice, chargerA, at(120), 1).expect(201);
+      await book(bob, chargerA, at(122), 1).expect(201);
+
+      expect((await move(alice, created.id, { startsAt: at(122), hours: 1 }).expect(409)).body.code).toBe('SLOT_TAKEN');
+      expect((await move(alice, created.id, { chargerId: outOfService, startsAt: at(120), hours: 1 }).expect(409)).body.code).toBe(
+        'CHARGER_UNAVAILABLE',
+      );
+      expect((await move(bob, created.id, { startsAt: at(124), hours: 1 }).expect(404)).body.code).toBe('RESERVATION_NOT_FOUND');
+      expect((await move(alice, created.id, { startsAt: at(-24 * 30), hours: 1 }).expect(422)).body.code).toBe('START_IN_PAST');
+
+      await request(app.getHttpServer()).delete(`/api/reservations/${created.id}`).set('X-Client-Id', alice).expect(200);
+      expect((await move(alice, created.id, { startsAt: at(124), hours: 1 }).expect(409)).body.code).toBe('RESERVATION_NOT_EDITABLE');
+    });
+  });
+
   it('accepts exactly one of two concurrent bookings of the same slot', async () => {
     const results = await Promise.all([book(alice, chargerB, at(6), 2), book(bob, chargerB, at(7), 2)]);
     expect(results.map((r) => r.status).toSorted((a, b) => a - b)).toEqual([201, 409]);

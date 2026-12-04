@@ -9,7 +9,18 @@ describe('validateEnv', () => {
       PORT: 3000,
       CORS_ORIGINS: ['http://localhost:5173'],
       CARBON_INTENSITY_API_URL: 'https://api.carbonintensity.org.uk',
+      APP_URL: 'http://localhost:5173',
+      RESEND_API_KEY: undefined,
+      MAIL_FROM: 'Clean Charge <onboarding@resend.dev>',
     });
+  });
+
+  it('configures email delivery', () => {
+    const env = validateEnv({ DATABASE_URL: databaseUrl, CORS_ORIGINS: 'https://ev.example/', RESEND_API_KEY: 're_123' });
+    expect(env).toMatchObject({ APP_URL: 'https://ev.example', RESEND_API_KEY: 're_123' });
+    expect(validateEnv({ DATABASE_URL: databaseUrl, RESEND_API_KEY: '' }).RESEND_API_KEY).toBeUndefined();
+    expect(() => validateEnv({ DATABASE_URL: databaseUrl, RESEND_API_KEY: 'sk_live' })).toThrow('RESEND_API_KEY');
+    expect(() => validateEnv({ DATABASE_URL: databaseUrl, APP_URL: 'ev.example' })).toThrow('APP_URL');
   });
 
   it('parses a comma-separated CORS origin list', () => {

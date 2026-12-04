@@ -40,3 +40,9 @@ services:
       # The frontend origin, e.g. https://codibly-task-2627.vercel.app (comma-separated if several).
       - key: CORS_ORIGINS
         sync: false
+      # Optional: Resend API key for email confirmations (without it emails are only logged).
+      - key: RESEND_API_KEY
+        sync: false
+      # Optional: sender address on a domain verified in Resend.
+      - key: MAIL_FROM
+        sync: false

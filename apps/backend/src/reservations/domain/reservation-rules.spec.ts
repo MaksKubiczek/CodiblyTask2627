@@ -1,6 +1,7 @@
 import {
   checkCancellation,
   checkNewReservation,
+  checkReschedule,
   reservationEnd,
   reservationState,
 } from './reservation-rules.js';
@@ -73,5 +74,21 @@ describe('checkCancellation', () => {
 
   it('treats cancelling a cancelled reservation as allowed (idempotent)', () => {
     expect(checkCancellation({ ...active, status: 'CANCELLED' }, at('2026-12-04T09:00:00Z'))).toBeNull();
+  });
+});
+
+describe('checkReschedule', () => {
+  const active = { status: 'ACTIVE' as const, startsAt: at('2026-12-04T10:00:00Z'), endsAt: at('2026-12-04T12:00:00Z') };
+
+  it('allows moving an upcoming reservation', () => {
+    expect(checkReschedule(active, at('2026-12-04T09:59:00Z'))).toBeNull();
+  });
+
+  it.each([
+    ['ongoing', active, '2026-12-04T10:30:00Z'],
+    ['finished', active, '2026-12-04T12:00:00Z'],
+    ['cancelled', { ...active, status: 'CANCELLED' as const }, '2026-12-04T09:00:00Z'],
+  ])('rejects moving a %s reservation', (_, reservation, iso) => {
+    expect(checkReschedule(reservation, at(iso))?.code).toBe('RESERVATION_NOT_EDITABLE');
   });
 });
