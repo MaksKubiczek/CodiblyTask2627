@@ -10,6 +10,7 @@ const reservation = (overrides: Partial<Reservation> = {}): Reservation => ({
   status: 'ACTIVE',
   state: 'UPCOMING',
   createdAt: '2026-12-04T10:00:00.000Z',
+  contact: { email: null, phone: null },
   cancelledAt: null,
   ...overrides,
 });
@@ -33,6 +34,7 @@ describe('reservationsToIcs', () => {
     expect(ics).toContain('UID:r1@codibly-ev-charging');
     expect(ics).toContain('DTSTART:20261205T040000Z');
     expect(ics).toContain('DTEND:20261205T070000Z');
+    expect(ics).toContain('TRIGGER:-PT30M');
     expect(ics).toContain("LOCATION:King's Cross\\, Rapid Hub\\, London");
     expect(ics.startsWith('BEGIN:VCALENDAR\r\n')).toBe(true);
   });

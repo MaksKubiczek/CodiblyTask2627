@@ -14,6 +14,7 @@ const base: Reservation = {
   state: 'UPCOMING',
   createdAt: '2026-12-04T10:00:00.000Z',
   cancelledAt: null,
+  contact: { email: null, phone: null },
 };
 
 describe('ReservationsPage', () => {
@@ -22,7 +23,7 @@ describe('ReservationsPage', () => {
       { ...base, id: 'old', state: 'COMPLETED', startsAt: '2026-12-01T10:00:00.000Z', endsAt: '2026-12-01T11:00:00.000Z' },
       base,
     ]);
-    renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+    renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
 
     const [upcoming, history] = await screen.findAllByRole('list');
     expect(upcoming).toHaveTextContent('Upcoming');
@@ -38,7 +39,7 @@ describe('ReservationsPage', () => {
       .mockResolvedValueOnce([{ ...base, status: 'CANCELLED', state: 'CANCELLED' }]);
     const cancel = vi.spyOn(api, 'cancelReservation').mockResolvedValue({ ...base, status: 'CANCELLED', state: 'CANCELLED' });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
 
@@ -51,7 +52,7 @@ describe('ReservationsPage', () => {
     vi.spyOn(api, 'getMyReservations').mockResolvedValue([base]);
     const cancel = vi.spyOn(api, 'cancelReservation');
     vi.spyOn(window, 'confirm').mockReturnValue(false);
-    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(cancel).not.toHaveBeenCalled();
@@ -60,7 +61,7 @@ describe('ReservationsPage', () => {
   it('shows placeholder rows under the page title while loading', async () => {
     let finish: (value: Reservation[]) => void = () => {};
     vi.spyOn(api, 'getMyReservations').mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    renderWithI18n(<ReservationsPage onBook={vi.fn()} />);
+    renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
 
     expect(screen.getByRole('heading', { name: 'My reservations' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
@@ -73,8 +74,26 @@ describe('ReservationsPage', () => {
   it('invites to book when there are no reservations', async () => {
     vi.spyOn(api, 'getMyReservations').mockResolvedValue([]);
     const onBook = vi.fn();
-    const { user } = renderWithI18n(<ReservationsPage onBook={onBook} />);
+    const { user } = renderWithI18n(<ReservationsPage onBook={onBook} onChange={vi.fn()} />);
     await user.click(await screen.findByRole('button', { name: 'Book a charger' }));
     expect(onBook).toHaveBeenCalled();
+  });
+
+  it('offers to change an upcoming reservation and shows its contact details', async () => {
+    const withContact = { ...base, contact: { email: 'maks@example.com', phone: '+447700900123' } };
+    vi.spyOn(api, 'getMyReservations').mockResolvedValue([withContact]);
+    const onChange = vi.fn();
+    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={onChange} />);
+
+    expect(await screen.findByText('✉ maks@example.com · ☎ +447700900123')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change' }));
+    expect(onChange).toHaveBeenCalledWith(withContact);
+  });
+
+  it('does not offer to change a reservation in progress', async () => {
+    vi.spyOn(api, 'getMyReservations').mockResolvedValue([{ ...base, state: 'ONGOING' }]);
+    renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Change' })).not.toBeInTheDocument();
   });
 });

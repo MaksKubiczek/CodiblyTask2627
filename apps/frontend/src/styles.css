@@ -256,6 +256,62 @@ a {
   gap: 4px;
   font-weight: 500;
 }
+.field-hint {
+  margin-top: -8px;
+  font-size: 0.8125rem;
+}
+.field input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.contact {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px 4px;
+  margin: 0;
+}
+.contact legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.checkbox input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.edit-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.reservation-contact {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .field input,
 .field select {
   font: inherit;

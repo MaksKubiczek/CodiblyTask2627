@@ -15,6 +15,7 @@ const start = new Date();
 start.setDate(start.getDate() + 2);
 start.setHours(10, 0, 0, 0);
 const draft = { startsAt: start.toISOString(), hours: 2 };
+const params = { start: draft.startsAt, hours: draft.hours };
 
 function mockApi() {
   vi.spyOn(api, 'getChargers').mockResolvedValue(chargers);
@@ -32,7 +33,7 @@ describe('ReservePage', () => {
       endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
     } as Reservation;
     const create = vi.spyOn(api, 'createReservation').mockResolvedValue(created);
-    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     await user.click(await screen.findByRole('radio', { name: /MAN-01/ }));
     await user.click(screen.getByRole('button', { name: 'Book' }));
@@ -43,7 +44,7 @@ describe('ReservePage', () => {
 
   it('does not offer an out-of-service charger', async () => {
     mockApi();
-    renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
     const closed = await screen.findByRole('radio', { name: /LDN-00/ });
     expect(closed).toBeDisabled();
     expect(screen.getByRole('radio', { name: /LDN-01/ })).toBeChecked();
@@ -54,7 +55,7 @@ describe('ReservePage', () => {
     mockApi();
     let finish: (value: Reservation) => void = () => {};
     const create = vi.spyOn(api, 'createReservation').mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     const book = await screen.findByRole('button', { name: 'Book' });
     await user.dblClick(book);
@@ -67,7 +68,7 @@ describe('ReservePage', () => {
   it('repeats a failed attempt with the same idempotency key and uses a new one after a change', async () => {
     mockApi();
     const create = vi.spyOn(api, 'createReservation').mockRejectedValue(new ApiError(0, 'NETWORK_ERROR', 'offline'));
-    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     const book = await screen.findByRole('button', { name: 'Book' });
     await user.click(book);
@@ -92,7 +93,7 @@ describe('ReservePage', () => {
         { chargerId: 'c2', code: 'MAN-01', available: true, reason: null },
       ],
     });
-    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Book' }));
 
@@ -108,7 +109,7 @@ describe('ReservePage', () => {
     vi.spyOn(api, 'createReservation').mockRejectedValue(
       new ApiError(409, 'SLOT_TAKEN', 'taken', { conflicts: [{ startsAt: draft.startsAt, endsAt: new Date(start.getTime() + 3_600_000).toISOString() }] }),
     );
-    const { user } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Book' }));
 
@@ -120,7 +121,7 @@ describe('ReservePage', () => {
     mockApi();
     const create = vi.spyOn(api, 'createReservation');
     const past = new Date(Math.floor((Date.now() - 3_600_000) / 900_000) * 900_000).toISOString();
-    const { user } = renderWithI18n(<ReservePage draft={{ startsAt: past, hours: 1 }} onShowReservations={vi.fn()} />);
+    const { user } = renderWithI18n(<ReservePage params={{ start: past, hours: 1 }} onShowReservations={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Book' }));
 
@@ -134,13 +135,110 @@ describe('ReservePage', () => {
     const otherRange = { startsAt: new Date(start.getTime() + 3 * 3_600_000).toISOString(), endsAt: new Date(start.getTime() + 4 * 3_600_000).toISOString() };
     vi.spyOn(api, 'getOccupancy').mockResolvedValue({ chargerId: 'c1', from: '', to: '', reserved: [mineRange, otherRange] });
     vi.spyOn(api, 'getMyReservations').mockResolvedValue([
-      { id: 'r1', charger: { id: 'c1', code: 'LDN-01', name: '', city: '' }, ...mineRange, hours: 1, status: 'ACTIVE', state: 'UPCOMING', createdAt: '', cancelledAt: null },
+      { id: 'r1', charger: { id: 'c1', code: 'LDN-01', name: '', city: '' }, ...mineRange, hours: 1, status: 'ACTIVE', state: 'UPCOMING', createdAt: '', cancelledAt: null, contact: { email: null, phone: null } },
     ]);
-    const { container } = renderWithI18n(<ReservePage draft={draft} onShowReservations={vi.fn()} />);
+    const { container } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     await screen.findByRole('radio', { name: /LDN-01/ });
     await vi.waitFor(() => expect(container.querySelectorAll('.calendar-block.block-mine')).toHaveLength(1));
     expect(container.querySelectorAll('.calendar-block.block-booked')).toHaveLength(1);
     expect(container.querySelectorAll('.calendar-block.block-selection')).toHaveLength(1);
+  });
+
+  describe('contact details', () => {
+    afterEach(() => localStorage.clear());
+
+    it('sends the email and the normalised phone number and remembers them when asked', async () => {
+      mockApi();
+      const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
+        id: 'r1',
+        charger: { id: 'c1', code: 'LDN-01', name: '', city: '' },
+        startsAt: draft.startsAt,
+        endsAt: draft.startsAt,
+      } as Reservation);
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      await user.type(await screen.findByLabelText('Email'), ' maks@example.com ');
+      await user.type(screen.getByLabelText('Mobile phone'), '0044 7700 900-123');
+      await user.click(screen.getByRole('checkbox', { name: 'Remember on this device' }));
+      await user.click(screen.getByRole('button', { name: 'Book' }));
+
+      expect(create).toHaveBeenCalledWith(
+        { chargerId: 'c1', startsAt: draft.startsAt, hours: 2, contactEmail: 'maks@example.com', contactPhone: '+447700900123' },
+        expect.any(String),
+      );
+      await screen.findByText(/Booked LDN-01/);
+      expect(JSON.parse(localStorage.getItem('codibly.contact')!)).toMatchObject({ email: 'maks@example.com', phone: '0044 7700 900-123' });
+    });
+
+    it('rejects a phone number without a country code before sending', async () => {
+      mockApi();
+      const create = vi.spyOn(api, 'createReservation');
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      await user.type(await screen.findByLabelText('Mobile phone'), '600 700 800');
+      await user.click(screen.getByRole('button', { name: 'Book' }));
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Enter the phone number with the country code');
+      expect(screen.getByLabelText('Mobile phone')).toHaveAttribute('aria-invalid', 'true');
+      expect(create).not.toHaveBeenCalled();
+    });
+  });
+
+  it('fills in the charger from a shared link', async () => {
+    mockApi();
+    renderWithI18n(<ReservePage params={{ ...params, charger: 'MAN-01' }} source="link" onShowReservations={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: /MAN-01/ })).toBeChecked();
+    expect(screen.getByText('Filled in from a shared link.')).toBeInTheDocument();
+  });
+
+  describe('changing a reservation', () => {
+    const range = { startsAt: draft.startsAt, endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString() };
+    const existing: Reservation = {
+      id: '7d0c6a43-1f2e-4b5a-9c8d-0e1f2a3b4c5d',
+      charger: { id: 'c1', code: 'LDN-01', name: "King's Cross", city: 'London' },
+      ...range,
+      hours: 2,
+      status: 'ACTIVE',
+      state: 'UPCOMING',
+      createdAt: '',
+      cancelledAt: null,
+      contact: { email: null, phone: null },
+    };
+    const editParams = { edit: existing.id, charger: 'LDN-01', start: existing.startsAt, hours: 2 };
+
+    it('moves the reservation with PATCH and does not block its own old time', async () => {
+      mockApi();
+      vi.spyOn(api, 'getMyReservations').mockResolvedValue([existing]);
+      vi.spyOn(api, 'getOccupancy').mockResolvedValue({ chargerId: 'c1', from: '', to: '', reserved: [range] });
+      const later = new Date(start.getTime() + 3_600_000).toISOString();
+      const reschedule = vi.spyOn(api, 'rescheduleReservation').mockResolvedValue({ ...existing, startsAt: later, endsAt: later });
+      const create = vi.spyOn(api, 'createReservation');
+      const { user, container } = renderWithI18n(<ReservePage params={editParams} onShowReservations={vi.fn()} />);
+
+      expect(await screen.findByText(/Changing your reservation of LDN-01/)).toBeInTheDocument();
+      expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+      await vi.waitFor(() => expect(container.querySelectorAll('.calendar-block.block-selection')).toHaveLength(1));
+      expect(container.querySelectorAll('.calendar-block.block-mine, .calendar-block.block-booked')).toHaveLength(0);
+
+      await user.selectOptions(screen.getByLabelText('Duration'), '3');
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      expect(reschedule).toHaveBeenCalledWith(existing.id, { chargerId: 'c1', startsAt: draft.startsAt, hours: 3 });
+      expect(create).not.toHaveBeenCalled();
+      expect(await screen.findByText(/Changed: LDN-01/)).toBeInTheDocument();
+    });
+
+    it('offers a new booking when the reservation can no longer be changed', async () => {
+      mockApi();
+      vi.spyOn(api, 'getMyReservations').mockResolvedValue([{ ...existing, status: 'CANCELLED', state: 'CANCELLED' }]);
+      const onNavigate = vi.fn();
+      const { user } = renderWithI18n(<ReservePage params={editParams} onShowReservations={vi.fn()} onNavigate={onNavigate} />);
+
+      expect(await screen.findByText('This reservation can no longer be changed.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: 'Book a new one instead' }));
+      expect(onNavigate).toHaveBeenCalledWith({ charger: 'LDN-01', start: existing.startsAt, hours: 2 });
+    });
   });
 });

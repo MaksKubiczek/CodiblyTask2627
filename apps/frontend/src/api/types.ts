@@ -94,10 +94,22 @@ export interface Reservation {
   state: ReservationState;
   createdAt: string;
   cancelledAt: string | null;
+  /** Where notifications go; given at booking time. */
+  contact: { email: string | null; phone: string | null };
 }
 
 export interface CreateReservationRequest {
   chargerId: string;
+  startsAt: string;
+  hours: number;
+  contactEmail?: string;
+  /** International format, e.g. +447700900123. */
+  contactPhone?: string;
+}
+
+/** A new time (and optionally another charger) for an upcoming reservation. */
+export interface RescheduleReservationRequest {
+  chargerId?: string;
   startsAt: string;
   hours: number;
 }

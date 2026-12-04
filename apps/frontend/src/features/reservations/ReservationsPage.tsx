@@ -8,7 +8,13 @@ import { useAsync } from '../../lib/use-async';
 
 const ACTIVE_STATES = new Set(['UPCOMING', 'ONGOING']);
 
-function ReservationRow({ reservation, onCancelled }: { reservation: Reservation; onCancelled: () => void }) {
+interface RowProps {
+  reservation: Reservation;
+  onCancelled: () => void;
+  onChange: (reservation: Reservation) => void;
+}
+
+function ReservationRow({ reservation, onCancelled, onChange }: RowProps) {
   const { t, formatDateTime, formatTime } = useI18n();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -43,18 +49,38 @@ function ReservationRow({ reservation, onCancelled }: { reservation: Reservation
           <span className="charger-code">{reservation.charger.code}</span> {reservation.charger.name}, {reservation.charger.city}
         </span>
         <span className="muted">{t('common.hours', { count: reservation.hours })}</span>
+        {(reservation.contact?.email || reservation.contact?.phone) && (
+          <span className="muted reservation-contact">
+            {[reservation.contact.email && `✉ ${reservation.contact.email}`, reservation.contact.phone && `☎ ${reservation.contact.phone}`]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        )}
       </div>
       {cancellable && (
-        <button type="button" className="button button-danger button-small" onClick={cancel} disabled={pending}>
-          {pending ? t('reservations.cancelling') : t('reservations.cancel')}
-        </button>
+        <div className="button-group">
+          {reservation.state === 'UPCOMING' && (
+            <button type="button" className="button button-small" onClick={() => onChange(reservation)} disabled={pending}>
+              {t('reservations.change')}
+            </button>
+          )}
+          <button type="button" className="button button-danger button-small" onClick={cancel} disabled={pending}>
+            {pending ? t('reservations.cancelling') : t('reservations.cancel')}
+          </button>
+        </div>
       )}
       {error !== undefined && <ErrorMessage error={error} />}
     </li>
   );
 }
 
-export function ReservationsPage({ onBook }: { onBook: () => void }) {
+interface Props {
+  onBook: () => void;
+  /** Opens the booking page to move an upcoming reservation. */
+  onChange: (reservation: Reservation) => void;
+}
+
+export function ReservationsPage({ onBook, onChange }: Props) {
   const { t } = useI18n();
   const reservations = useAsync(() => api.getMyReservations(), []);
 
@@ -112,7 +138,7 @@ export function ReservationsPage({ onBook }: { onBook: () => void }) {
           ) : (
             <ul className="reservation-list">
               {upcoming.map((r) => (
-                <ReservationRow key={r.id} reservation={r} onCancelled={reservations.reload} />
+                <ReservationRow key={r.id} reservation={r} onCancelled={reservations.reload} onChange={onChange} />
               ))}
             </ul>
           )}
@@ -121,7 +147,7 @@ export function ReservationsPage({ onBook }: { onBook: () => void }) {
               <h3>{t('reservations.history')}</h3>
               <ul className="reservation-list">
                 {history.map((r) => (
-                  <ReservationRow key={r.id} reservation={r} onCancelled={reservations.reload} />
+                  <ReservationRow key={r.id} reservation={r} onCancelled={reservations.reload} onChange={onChange} />
                 ))}
               </ul>
             </>

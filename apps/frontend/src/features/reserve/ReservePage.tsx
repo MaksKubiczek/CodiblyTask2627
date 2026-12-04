@@ -4,17 +4,22 @@ import type { AvailabilityResponse, Charger, Reservation, TimeRange } from '../.
 import { ErrorMessage, Skeleton } from '../../components/feedback';
 import { useI18n } from '../../i18n/i18n';
 import type { MessageKey } from '../../i18n/messages';
+import { checkContact, contactFields, loadContact, saveContact, type ContactError } from '../../lib/contact';
 import { checkDraft, MAX_DAYS_AHEAD, RESERVATION_HOURS, type DraftError } from '../../lib/reservation-rules';
+import { shareUrl, type ReserveParams } from '../../lib/route';
 import { addDays, addHours, ceilToMinutes, fromDateTimeLocal, HOUR_MS, startOfWeek, toDateTimeLocal } from '../../lib/time';
 import { useAsync } from '../../lib/use-async';
-import type { ReservationDraft } from '../energy/ChargingWindow';
 import { ChargerPicker } from './ChargerPicker';
 import { WeekCalendar, type CalendarBlock } from './WeekCalendar';
 
 interface Props {
-  /** Pre-filled from the charging window recommendation. */
-  draft?: ReservationDraft;
+  /** Pre-filled values (from the charging window, a shared link or a reservation being changed). */
+  params?: ReserveParams;
+  /** Where the pre-filled values came from, for the hint above the form. */
+  source?: 'window' | 'link';
   onShowReservations: () => void;
+  /** Opens the booking page with other values (e.g. leaves the edit mode). */
+  onNavigate?: (params: ReserveParams) => void;
 }
 
 /** A charger that can be booked: chosen by the user if possible, otherwise the first available one. */
@@ -29,26 +34,34 @@ function conflictsOf(error: unknown): TimeRange[] {
   return details?.conflicts ?? [];
 }
 
-export function ReservePage({ draft, onShowReservations }: Props) {
+const sameRange = (a: TimeRange, b: TimeRange) =>
+  new Date(a.startsAt).getTime() === new Date(b.startsAt).getTime() &&
+  new Date(a.endsAt).getTime() === new Date(b.endsAt).getTime();
+
+export function ReservePage({ params = {}, source, onShowReservations, onNavigate }: Props) {
   const i18n = useI18n();
   const { t, formatDateTime, formatTime } = i18n;
   const [now, setNow] = useState(() => new Date());
   const chargers = useAsync(() => api.getChargers(), []);
   const [chargerId, setChargerId] = useState<string>();
+  const initialStart = params.start ? new Date(params.start) : null;
   const [startValue, setStartValue] = useState(() =>
-    toDateTimeLocal(draft ? new Date(draft.startsAt) : ceilToMinutes(new Date(Date.now() + HOUR_MS), 60)),
+    toDateTimeLocal(initialStart ?? ceilToMinutes(new Date(Date.now() + HOUR_MS), 60)),
   );
-  const [hours, setHours] = useState(draft?.hours ?? 2);
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(draft ? new Date(draft.startsAt) : new Date()));
-  const [clientError, setClientError] = useState<DraftError | 'CHARGER_REQUIRED' | null>(null);
+  const [hours, setHours] = useState(params.hours ?? 2);
+  const [weekStart, setWeekStart] = useState(() => startOfWeek(initialStart ?? new Date()));
+  const [contact, setContact] = useState(() => loadContact() ?? { email: '', phone: '' });
+  const [remember, setRemember] = useState(() => loadContact() !== null);
+  const [clientError, setClientError] = useState<DraftError | ContactError | 'CHARGER_REQUIRED' | null>(null);
   const [submitError, setSubmitError] = useState<unknown>();
-  const [booked, setBooked] = useState<Reservation>();
+  const [result, setResult] = useState<{ reservation: Reservation; kind: 'booked' | 'rescheduled' }>();
   const [submitting, setSubmitting] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [alternatives, setAlternatives] = useState<AvailabilityResponse['chargers']>();
   // One key per booking attempt: a double click or a repeated submit of the same form
   // reuses it, so the server creates the reservation only once. Any change of the form
-  // (charger, start, duration) or a successful booking starts a new attempt.
+  // (charger, start, duration, contact) or a successful booking starts a new attempt.
   const idempotencyKey = useRef(crypto.randomUUID());
   // Guards against a second submit before React has re-rendered the disabled button.
   const inFlight = useRef(false);
@@ -59,7 +72,21 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     return () => clearInterval(timer);
   }, []);
 
-  const selectedId = bookableCharger(chargers.data, chargerId);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const mine = useAsync(() => api.getMyReservations(), [refresh]);
+  // Edit mode: the reservation being changed. Until the list arrives the form already shows the
+  // values from the link; if it turns out not to be changeable, the page offers a new booking.
+  const editing = params.edit ? mine.data?.find((r) => r.id === params.edit) : undefined;
+  const editMode = params.edit !== undefined && (mine.data === undefined || editing?.state === 'UPCOMING');
+  const notEditable = params.edit !== undefined && !editMode;
+
+  const linkedId = chargers.data?.find((c) => c.code === params.charger)?.id;
+  const selectedId = bookableCharger(chargers.data, chargerId ?? linkedId);
   const charger = chargers.data?.find((c) => c.id === selectedId);
   const weekEnd = addDays(weekStart, 7);
 
@@ -67,18 +94,19 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     () => (selectedId ? api.getOccupancy(selectedId, weekStart, weekEnd) : Promise.resolve(undefined)),
     [selectedId, weekStart.getTime(), refresh],
   );
-  const mine = useAsync(() => api.getMyReservations(), [refresh]);
 
   const start = fromDateTimeLocal(startValue);
   const end = start ? addHours(start, hours) : null;
 
   // Occupancy does not disclose owners; the client's own bookings are recognised by their time range.
   const own = (mine.data ?? []).filter((r) => r.status === 'ACTIVE' && r.charger.id === selectedId);
-  const isMine = (range: TimeRange) => own.some((r) => r.startsAt === range.startsAt && r.endsAt === range.endsAt);
-  const blocks: CalendarBlock[] = (occupancy.data?.reserved ?? []).map((range) => ({
-    ...range,
-    kind: isMine(range) ? 'mine' : 'booked',
-  }));
+  const isMine = (range: TimeRange) => own.some((r) => sameRange(r, range));
+  // The reservation being changed does not block its own new time.
+  const isEdited = (range: TimeRange) =>
+    editMode && editing !== undefined && editing.charger.id === selectedId && sameRange(editing, range);
+  const blocks: CalendarBlock[] = (occupancy.data?.reserved ?? [])
+    .filter((range) => !isEdited(range))
+    .map((range) => ({ ...range, kind: isMine(range) ? 'mine' : 'booked' }));
   if (start && end) blocks.push({ startsAt: start.toISOString(), endsAt: end.toISOString(), kind: 'selection' });
 
   const thisWeek = startOfWeek(now);
@@ -87,7 +115,7 @@ export function ReservePage({ draft, onShowReservations }: Props) {
   function resetFeedback() {
     setClientError(null);
     setSubmitError(undefined);
-    setBooked(undefined);
+    setResult(undefined);
     setAlternatives(undefined);
   }
 
@@ -112,6 +140,17 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     setStartValue(toDateTimeLocal(date));
   }
 
+  async function copyLink() {
+    const url = shareUrl({ charger: charger?.code, start: start?.toISOString(), hours });
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      // Clipboard blocked (e.g. insecure context): let the user copy it by hand.
+      window.prompt(t('reserve.copyLink'), url);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current) return;
@@ -119,15 +158,25 @@ export function ReservePage({ draft, onShowReservations }: Props) {
     const current = new Date();
     setNow(current);
     if (!selectedId) return setClientError('CHARGER_REQUIRED');
-    const violation = checkDraft(start, hours, current);
+    const violation = checkDraft(start, hours, current) ?? (editMode ? null : checkContact(contact));
     if (violation) return setClientError(violation);
 
     inFlight.current = true;
     setSubmitting(true);
     const startsAt = start!.toISOString();
     try {
-      setBooked(await api.createReservation({ chargerId: selectedId, startsAt, hours }, idempotencyKey.current));
-      idempotencyKey.current = crypto.randomUUID();
+      if (editMode && params.edit) {
+        const reservation = await api.rescheduleReservation(params.edit, { chargerId: selectedId, startsAt, hours });
+        setResult({ reservation, kind: 'rescheduled' });
+      } else {
+        const reservation = await api.createReservation(
+          { chargerId: selectedId, startsAt, hours, ...contactFields(contact) },
+          idempotencyKey.current,
+        );
+        setResult({ reservation, kind: 'booked' });
+        saveContact(remember ? contact : null);
+        idempotencyKey.current = crypto.randomUUID();
+      }
     } catch (error) {
       setSubmitError(error);
       if (error instanceof ApiError && (error.code === 'SLOT_TAKEN' || error.code === 'CHARGER_UNAVAILABLE')) {
@@ -144,10 +193,35 @@ export function ReservePage({ draft, onShowReservations }: Props) {
   if (chargers.error !== undefined) return <ErrorMessage error={chargers.error} onRetry={chargers.reload} />;
 
   const conflicts = conflictsOf(submitError);
+  const bookNew = () => onNavigate?.({ charger: params.charger, start: params.start, hours: params.hours });
 
   return (
     <section className="section" aria-labelledby="reserve-title">
-      <h2 id="reserve-title">{t('reserve.title')}</h2>
+      <h2 id="reserve-title">{editMode ? t('reserve.editTitle') : t('reserve.title')}</h2>
+
+      {editMode && (
+        <div className="alert alert-info edit-banner">
+          <span>
+            {editing
+              ? t('reserve.editing', {
+                  charger: `${editing.charger.code} ${editing.charger.name}`,
+                  start: formatDateTime(editing.startsAt),
+                })
+              : t('reserve.editTitle')}
+          </span>
+          <button type="button" className="button button-small" onClick={bookNew}>
+            {t('reserve.bookNew')}
+          </button>
+        </div>
+      )}
+      {notEditable && (
+        <div className="alert alert-error edit-banner" role="alert">
+          <span>{t('reserve.notEditable')}</span>
+          <button type="button" className="button button-small" onClick={bookNew}>
+            {t('reserve.bookNew')}
+          </button>
+        </div>
+      )}
 
       {chargers.data ? (
         <ChargerPicker
@@ -165,7 +239,9 @@ export function ReservePage({ draft, onShowReservations }: Props) {
       <h3 className="step-title">{t('reserve.chooseTime')}</h3>
       <div className="reserve-layout">
         <form className="card reserve-form" onSubmit={submit} noValidate>
-          {draft && <p className="alert alert-info">{t('reserve.prefilled')}</p>}
+          {!params.edit && source && (
+            <p className="alert alert-info">{source === 'window' ? t('reserve.prefilled') : t('reserve.shared')}</p>
+          )}
           <label className="field">
             <span>{t('reserve.start')}</span>
             <input
@@ -200,6 +276,55 @@ export function ReservePage({ draft, onShowReservations }: Props) {
           </label>
           {end && <p className="muted">{t('reserve.ends', { end: formatDateTime(end) })}</p>}
           <p className="note">{t('reserve.rules')}</p>
+
+          {editMode ? (
+            <p className="note">{t('reserve.editContact')}</p>
+          ) : (
+            <fieldset className="contact">
+              <legend>{t('reserve.contactTitle')}</legend>
+              <label className="field">
+                <span>{t('reserve.email')}</span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  inputMode="email"
+                  maxLength={254}
+                  placeholder="name@example.com"
+                  value={contact.email}
+                  aria-invalid={clientError === 'INVALID_EMAIL' || undefined}
+                  onChange={(e) => {
+                    startNewAttempt();
+                    setContact((c) => ({ ...c, email: e.target.value }));
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>{t('reserve.phone')}</span>
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  inputMode="tel"
+                  maxLength={24}
+                  placeholder="+44 7700 900123"
+                  value={contact.phone}
+                  aria-invalid={clientError === 'INVALID_PHONE' || undefined}
+                  aria-describedby="phone-hint"
+                  onChange={(e) => {
+                    startNewAttempt();
+                    setContact((c) => ({ ...c, phone: e.target.value }));
+                  }}
+                />
+              </label>
+              <small id="phone-hint" className="muted field-hint">
+                {t('reserve.phoneHint')}
+              </small>
+              <label className="checkbox">
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                <span>{t('reserve.rememberContact')}</span>
+              </label>
+              <p className="note">{t('reserve.contactNote')}</p>
+            </fieldset>
+          )}
 
           {clientError && (
             <div className="alert alert-error" role="alert">
@@ -247,13 +372,13 @@ export function ReservePage({ draft, onShowReservations }: Props) {
               )}
             </div>
           )}
-          {booked && (
+          {result && (
             <div className="alert alert-success" role="status">
               <span>
-                {t('reserve.success', {
-                  charger: `${booked.charger.code} ${booked.charger.name}`,
-                  start: formatDateTime(booked.startsAt),
-                  end: formatTime(booked.endsAt),
+                {t(result.kind === 'booked' ? 'reserve.success' : 'reserve.rescheduled', {
+                  charger: `${result.reservation.charger.code} ${result.reservation.charger.name}`,
+                  start: formatDateTime(result.reservation.startsAt),
+                  end: formatTime(result.reservation.endsAt),
                 })}
               </span>
               <button type="button" className="button button-small" onClick={onShowReservations}>
@@ -262,9 +387,25 @@ export function ReservePage({ draft, onShowReservations }: Props) {
             </div>
           )}
 
-          <button type="submit" className="button button-primary" disabled={submitting || !selectedId}>
-            {submitting ? t('reserve.submitting') : t('reserve.submit')}
-          </button>
+          <div className="form-actions">
+            <button type="submit" className="button button-primary" disabled={submitting || !selectedId || notEditable}>
+              {editMode
+                ? submitting
+                  ? t('reserve.saving')
+                  : t('reserve.saveChanges')
+                : submitting
+                  ? t('reserve.submitting')
+                  : t('reserve.submit')}
+            </button>
+            {!params.edit && (
+              <button type="button" className="button button-ghost" onClick={copyLink} disabled={!start}>
+                🔗 {copied ? t('reserve.linkCopied') : t('reserve.copyLink')}
+              </button>
+            )}
+            <span className="sr-only" role="status">
+              {copied ? t('reserve.linkCopied') : ''}
+            </span>
+          </div>
         </form>
 
         <div className="card">

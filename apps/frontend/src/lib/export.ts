@@ -31,7 +31,7 @@ function icsText(value: string): string {
   return value.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n');
 }
 
-/** iCalendar (RFC 5545) file with one event per active reservation. */
+/** iCalendar (RFC 5545) file with one event (and a reminder) per active reservation. */
 export function reservationsToIcs(reservations: Reservation[], now: Date = new Date()): string {
   const events = reservations
     .filter((r) => r.status === 'ACTIVE')
@@ -43,6 +43,12 @@ export function reservationsToIcs(reservations: Reservation[], now: Date = new D
       `DTEND:${icsDate(r.endsAt)}`,
       `SUMMARY:${icsText(`EV charging · ${r.charger.code} ${r.charger.name}`)}`,
       `LOCATION:${icsText(`${r.charger.name}, ${r.charger.city}`)}`,
+      // A reminder 30 minutes before, so the slot is not missed.
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:EV charging starts in 30 minutes',
+      'TRIGGER:-PT30M',
+      'END:VALARM',
       'END:VEVENT',
     ]);
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Codibly Task 2627//EV charging//EN', 'CALSCALE:GREGORIAN', ...events, 'END:VCALENDAR', ''].join('\r\n');

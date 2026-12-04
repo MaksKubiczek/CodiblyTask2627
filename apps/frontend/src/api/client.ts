@@ -7,6 +7,7 @@ import type {
   EnergyMixResponse,
   ForecastResponse,
   OccupancyResponse,
+  RescheduleReservationRequest,
   Reservation,
 } from './types';
 import { getClientId } from './client-id';
@@ -48,7 +49,7 @@ function isErrorBody(body: unknown): body is ApiErrorBody {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** Sent as Idempotency-Key: repeating the request with the same key has no further effect. */
   idempotencyKey?: string;
@@ -59,12 +60,12 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * The single place where the app talks HTTP. Every request gets the client id
  * and a timeout. Idempotent requests (GET, and DELETE: cancelling twice is
- * harmless) are retried once on a network error or a 502/503/504. A POST is
- * never retried automatically; it carries an idempotency key, so the user can
- * safely repeat it.
+ * harmless) are retried once on a network error or a 502/503/504. POST and
+ * PATCH are never retried automatically; a POST carries an idempotency key, so
+ * the user can safely repeat it.
  */
 async function request<T>(path: string, { method = 'GET', body, idempotencyKey }: RequestOptions = {}): Promise<T> {
-  const attempts = method === 'POST' ? 1 : 2;
+  const attempts = method === 'GET' || method === 'DELETE' ? 2 : 1;
   for (let attempt = 1; ; attempt++) {
     try {
       return await send<T>(path, method, body, idempotencyKey);
@@ -127,5 +128,7 @@ export const api = {
   getMyReservations: () => request<Reservation[]>('/reservations'),
   createReservation: (body: CreateReservationRequest, idempotencyKey?: string) =>
     request<Reservation>('/reservations', { method: 'POST', body, idempotencyKey }),
+  rescheduleReservation: (id: string, body: RescheduleReservationRequest) =>
+    request<Reservation>(`/reservations/${id}`, { method: 'PATCH', body }),
   cancelReservation: (id: string) => request<Reservation>(`/reservations/${id}`, { method: 'DELETE' }),
 };
