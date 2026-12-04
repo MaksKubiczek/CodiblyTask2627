@@ -1,9 +1,13 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError } from '../common/api-error.js';
 import { CLOCK, type Clock } from '../common/clock.js';
-import { PG_EXCLUSION_VIOLATION, PG_FOREIGN_KEY_VIOLATION, postgresErrorCode } from '../common/postgres-errors.js';
-import { ChargersService } from '../chargers/chargers.service.js';
-import type { Charger, Reservation } from '../generated/prisma/client.js';
+import {
+  PG_EXCLUSION_VIOLATION,
+  PG_FOREIGN_KEY_VIOLATION,
+  PG_UNIQUE_VIOLATION,
+  postgresErrorCode,
+} from '../common/postgres-errors.js';
+import type { Charger, ChargerStatus, Reservation } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   checkCancellation,
@@ -17,32 +21,72 @@ import type { ReservationDto } from './reservations.types.js';
 const HOUR_MS = 60 * 60 * 1000;
 const withCharger = { charger: true } as const;
 
+export interface CreateResult {
+  reservation: ReservationDto;
+  /** True when an earlier request with the same idempotency key created the reservation. */
+  replayed: boolean;
+}
+
 @Injectable()
 export class ReservationsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly chargers: ChargersService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
-  async create(ownerId: string, dto: CreateReservationDto): Promise<ReservationDto> {
+  /**
+   * Creates a reservation. Consistency does not depend on timing in this code:
+   * - overlapping bookings of a charger are rejected by an exclusion constraint;
+   * - the charger row is locked (FOR SHARE) while inserting, so it cannot be
+   *   taken out of service halfway through;
+   * - with an idempotency key, a repeated request (double click, retry after a
+   *   timeout) returns the reservation created by the first one (`replayed`),
+   *   guaranteed by a unique index on (owner, key).
+   */
+  async create(ownerId: string, dto: CreateReservationDto, idempotencyKey?: string): Promise<CreateResult> {
     const now = this.clock.now();
     const startsAt = new Date(dto.startsAt);
+    const endsAt = reservationEnd(startsAt, dto.hours);
+
+    // A replay is answered first: the original request was valid when it was made,
+    // even if its start time has passed since.
+    if (idempotencyKey) {
+      const earlier = await this.findReplay(ownerId, idempotencyKey, dto.chargerId, startsAt, endsAt, now);
+      if (earlier) return earlier;
+    }
+
     const violation = checkNewReservation(startsAt, dto.hours, now);
     if (violation) {
       throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, violation.code, violation.message);
     }
-    const endsAt = reservationEnd(startsAt, dto.hours);
-    await this.chargers.findOrThrow(dto.chargerId);
 
     try {
-      const reservation = await this.prisma.reservation.create({
-        data: { chargerId: dto.chargerId, ownerId, startsAt, endsAt },
-        include: withCharger,
+      const reservation = await this.prisma.$transaction(async (tx) => {
+        const [charger] = await tx.$queryRaw<{ status: ChargerStatus }[]>`
+          SELECT status FROM chargers WHERE id = ${dto.chargerId}::uuid FOR SHARE`;
+        if (!charger) {
+          throw apiError(HttpStatus.NOT_FOUND, 'CHARGER_NOT_FOUND', 'The selected charger does not exist.');
+        }
+        if (charger.status !== 'AVAILABLE') {
+          throw apiError(
+            HttpStatus.CONFLICT,
+            'CHARGER_UNAVAILABLE',
+            'The selected charger is out of service and cannot be booked. Choose another charger.',
+          );
+        }
+        return tx.reservation.create({
+          data: { chargerId: dto.chargerId, ownerId, startsAt, endsAt, idempotencyKey },
+          include: withCharger,
+        });
       });
-      return this.toDto(reservation, now);
+      return { reservation: this.toDto(reservation, now), replayed: false };
     } catch (error) {
       const code = postgresErrorCode(error);
+      // A concurrent request with the same key won the race: return its result.
+      if (idempotencyKey && (code === PG_UNIQUE_VIOLATION || code === PG_EXCLUSION_VIOLATION)) {
+        const earlier = await this.findReplay(ownerId, idempotencyKey, dto.chargerId, startsAt, endsAt, now);
+        if (earlier) return earlier;
+      }
       if (code === PG_EXCLUSION_VIOLATION) {
         throw await this.slotTakenError(dto.chargerId, startsAt, endsAt);
       }
@@ -51,6 +95,37 @@ export class ReservationsService {
       }
       throw error;
     }
+  }
+
+  /**
+   * The reservation an earlier request with this key created, or null. A key
+   * reused for a different booking is a client bug and answers 422.
+   */
+  private async findReplay(
+    ownerId: string,
+    idempotencyKey: string,
+    chargerId: string,
+    startsAt: Date,
+    endsAt: Date,
+    now: Date,
+  ): Promise<CreateResult | null> {
+    const earlier = await this.prisma.reservation.findUnique({
+      where: { ownerId_idempotencyKey: { ownerId, idempotencyKey } },
+      include: withCharger,
+    });
+    if (!earlier) return null;
+    const samePayload =
+      earlier.chargerId === chargerId &&
+      earlier.startsAt.getTime() === startsAt.getTime() &&
+      earlier.endsAt.getTime() === endsAt.getTime();
+    if (!samePayload) {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'IDEMPOTENCY_KEY_REUSED',
+        'This Idempotency-Key was already used for a different reservation. Send a new key for a new booking.',
+      );
+    }
+    return { reservation: this.toDto(earlier, now), replayed: true };
   }
 
   /** All reservations of the client (active and cancelled), soonest first. */

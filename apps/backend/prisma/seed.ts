@@ -4,7 +4,7 @@
  */
 import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient, ConnectorType } from '../src/generated/prisma/client.js';
+import { ChargerStatus, PrismaClient, ConnectorType } from '../src/generated/prisma/client.js';
 
 const chargers = [
   {
@@ -56,6 +56,18 @@ const chargers = [
     longitude: -2.5823,
     powerKw: 7,
     connectorType: ConnectorType.TYPE2,
+  },
+  {
+    // Shows how the app handles a charger that cannot be booked.
+    code: 'LDN-03',
+    name: 'Canary Wharf (maintenance)',
+    address: 'Montgomery Square, E14 5AB',
+    city: 'London',
+    latitude: 51.5049,
+    longitude: -0.0195,
+    powerKw: 50,
+    connectorType: ConnectorType.CCS,
+    status: ChargerStatus.OUT_OF_SERVICE,
   },
 ];
 

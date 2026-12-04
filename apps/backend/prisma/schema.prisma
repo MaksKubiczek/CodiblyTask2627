@@ -20,6 +20,12 @@ enum ConnectorType {
   CHADEMO
 }
 
+/// Whether a charger can be booked. OUT_OF_SERVICE chargers stay listed (with their history) but take no new bookings.
+enum ChargerStatus {
+  AVAILABLE
+  OUT_OF_SERVICE
+}
+
 enum ReservationStatus {
   ACTIVE
   CANCELLED
@@ -36,6 +42,7 @@ model Charger {
   longitude     Float
   powerKw       Int           @map("power_kw")
   connectorType ConnectorType @map("connector_type")
+  status        ChargerStatus @default(AVAILABLE)
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
 
   reservations Reservation[]
@@ -58,9 +65,13 @@ model Reservation {
   cancelledAt DateTime?         @map("cancelled_at") @db.Timestamptz(3)
   createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Client-generated key of the booking request (Idempotency-Key header). A repeated request
+  /// with the same key (double click, network retry) returns this reservation instead of a new one.
+  idempotencyKey String?        @map("idempotency_key") @db.VarChar(64)
 
   charger Charger @relation(fields: [chargerId], references: [id], onDelete: Restrict)
 
+  @@unique([ownerId, idempotencyKey])
   @@index([ownerId, startsAt])
   @@index([chargerId, startsAt])
   @@map("reservations")

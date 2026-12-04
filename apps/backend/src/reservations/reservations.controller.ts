@@ -1,5 +1,7 @@
-import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { ClientId } from '../common/client-id.js';
+import { IdempotencyKey, IDEMPOTENT_REPLAYED_HEADER } from '../common/http/idempotency-key.js';
 import { uuidParam } from '../common/uuid-param.js';
 import { CreateReservationDto } from './dto/create-reservation.dto.js';
 import { ReservationsService } from './reservations.service.js';
@@ -15,9 +17,22 @@ export class ReservationsController {
     return this.reservations.listForOwner(clientId);
   }
 
+  /**
+   * 201 with the new reservation; 200 with `Idempotent-Replayed: true` when the
+   * same Idempotency-Key already created it (e.g. a double click).
+   */
   @Post()
-  create(@ClientId() clientId: string, @Body() dto: CreateReservationDto): Promise<ReservationDto> {
-    return this.reservations.create(clientId, dto);
+  async create(
+    @ClientId() clientId: string,
+    @IdempotencyKey() idempotencyKey: string | undefined,
+    @Body() dto: CreateReservationDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<ReservationDto> {
+    const { reservation, replayed } = await this.reservations.create(clientId, dto, idempotencyKey);
+    if (replayed) {
+      response.status(HttpStatus.OK).setHeader(IDEMPOTENT_REPLAYED_HEADER, 'true');
+    }
+    return reservation;
   }
 
   /** Cancels (soft-deletes) the reservation; it stays in the list as CANCELLED. */

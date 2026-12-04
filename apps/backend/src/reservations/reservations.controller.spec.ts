@@ -14,7 +14,7 @@ describe('ReservationsController (HTTP)', () => {
   const valid = { chargerId: '44d69b5e-7f09-4d40-865f-8722aafb0fdf', startsAt: '2026-12-04T10:00:00Z', hours: 2 };
   const service = {
     listForOwner: vi.fn().mockResolvedValue([]),
-    create: vi.fn().mockResolvedValue({ id: 'r1' }),
+    create: vi.fn().mockResolvedValue({ reservation: { id: 'r1' }, replayed: false }),
     cancel: vi.fn().mockResolvedValue({ id: 'r1', status: 'CANCELLED' }),
   };
 
@@ -55,7 +55,20 @@ describe('ReservationsController (HTTP)', () => {
   describe('POST /reservations', () => {
     it('creates a reservation with 201', async () => {
       await post(valid).expect(201, { id: 'r1' });
-      expect(service.create).toHaveBeenCalledWith(clientId, valid);
+      expect(service.create).toHaveBeenCalledWith(clientId, valid, undefined);
+    });
+
+    it('passes the Idempotency-Key and answers a replay with 200 and a header', async () => {
+      service.create.mockResolvedValueOnce({ reservation: { id: 'r1' }, replayed: true });
+      const key = '1f0c8a52-6b3e-4d7a-9c21-8e5f4b3a2d10';
+      const response = await post(valid).set('Idempotency-Key', key).expect(200, { id: 'r1' });
+      expect(response.headers['idempotent-replayed']).toBe('true');
+      expect(service.create).toHaveBeenCalledWith(clientId, valid, key);
+    });
+
+    it.each(['short', 'has spaces in it', 'x'.repeat(65)])('rejects Idempotency-Key %j with 400', async (key) => {
+      const response = await post(valid).set('Idempotency-Key', key).expect(400);
+      expect(response.body.code).toBe('INVALID_IDEMPOTENCY_KEY');
     });
 
     it.each([

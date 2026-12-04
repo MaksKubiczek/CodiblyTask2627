@@ -22,6 +22,7 @@ describe('Reservations (e2e)', () => {
   const bob = randomUUID();
   let chargerA: string;
   let chargerB: string;
+  let outOfService: string;
   // A full hour ~20 days ahead, in UTC.
   const base = new Date(Math.ceil((Date.now() + 20 * 24 * HOUR) / HOUR) * HOUR);
   const at = (hoursFromBase: number) => new Date(base.getTime() + hoursFromBase * HOUR).toISOString();
@@ -41,7 +42,10 @@ describe('Reservations (e2e)', () => {
 
     const chargers = await request(app.getHttpServer()).get('/api/chargers').expect(200);
     expect(chargers.body.length).toBeGreaterThanOrEqual(3);
-    [chargerA, chargerB] = chargers.body.map((c: { id: string }) => c.id);
+    const available = chargers.body.filter((c: { status: string }) => c.status === 'AVAILABLE');
+    [chargerA, chargerB] = available.map((c: { id: string }) => c.id);
+    outOfService = chargers.body.find((c: { status: string }) => c.status === 'OUT_OF_SERVICE')?.id;
+    expect(outOfService).toBeDefined();
   });
 
   afterAll(async () => {
@@ -116,6 +120,55 @@ describe('Reservations (e2e)', () => {
     await cancel(alice).expect(200);
 
     await book(bob, chargerA, at(1), 1).expect(201);
+  });
+
+  it('creates one reservation for a double click (same Idempotency-Key)', async () => {
+    const key = randomUUID();
+    const send = () => book(alice, chargerA, at(30), 2).set('Idempotency-Key', key);
+    const [first, second] = await Promise.all([send(), send()]);
+
+    expect([first.status, second.status].toSorted((a, b) => a - b)).toEqual([200, 201]);
+    expect(first.body.id).toBe(second.body.id);
+    const replay = first.status === 200 ? first : second;
+    expect(replay.headers['idempotent-replayed']).toBe('true');
+
+    // A later retry (e.g. after a timeout) still returns the same reservation.
+    const retry = await send().expect(200);
+    expect(retry.body.id).toBe(first.body.id);
+    const mine = await request(app.getHttpServer()).get('/api/reservations').set('X-Client-Id', alice);
+    expect(mine.body.filter((r: { startsAt: string }) => r.startsAt === at(30))).toHaveLength(1);
+  });
+
+  it('rejects an Idempotency-Key reused for a different booking', async () => {
+    const key = randomUUID();
+    await book(bob, chargerA, at(40), 1).set('Idempotency-Key', key).expect(201);
+    const response = await book(bob, chargerA, at(42), 1).set('Idempotency-Key', key).expect(422);
+    expect(response.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('refuses to book a charger that is out of service', async () => {
+    const response = await book(alice, outOfService, at(50), 1).expect(409);
+    expect(response.body.code).toBe('CHARGER_UNAVAILABLE');
+  });
+
+  it('reports which chargers are free for a slot', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/chargers/availability')
+      .query({ startsAt: at(0), hours: 1 })
+      .expect(200);
+    const byId = new Map(response.body.chargers.map((c: { chargerId: string }) => [c.chargerId, c]));
+    expect(byId.get(chargerB)).toMatchObject({ available: false, reason: 'RESERVED' });
+    expect(byId.get(outOfService)).toMatchObject({ available: false, reason: 'OUT_OF_SERVICE' });
+  });
+
+  it('answers errors in one format with a request id', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/reservations')
+      .set('X-Client-Id', alice)
+      .set('Content-Type', 'application/json')
+      .send('{"hours": ')
+      .expect(400);
+    expect(response.body).toMatchObject({ code: 'INVALID_JSON', requestId: response.headers['x-request-id'] });
   });
 
   it('accepts exactly one of two concurrent bookings of the same slot', async () => {

@@ -3,7 +3,7 @@ import { apiError } from '../common/api-error.js';
 import { CLOCK, type Clock } from '../common/clock.js';
 import type { Charger } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { ChargerDto, OccupancyResponse } from './chargers.types.js';
+import type { AvailabilityResponse, ChargerDto, OccupancyResponse } from './chargers.types.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_OCCUPANCY_DAYS = 7;
@@ -31,6 +31,34 @@ export class ChargersService {
       throw apiError(HttpStatus.NOT_FOUND, 'CHARGER_NOT_FOUND', 'The selected charger does not exist.');
     }
     return charger;
+  }
+
+  /**
+   * Which chargers can be booked for [startsAt, startsAt + hours). Used to
+   * suggest another charger when the chosen one is taken. Informational only:
+   * the booking itself is still checked by the database.
+   */
+  async availability(startsAtIso: string, hours: number): Promise<AvailabilityResponse> {
+    const startsAt = new Date(startsAtIso);
+    const endsAt = new Date(startsAt.getTime() + hours * 60 * 60 * 1000);
+    const [chargers, busy] = await Promise.all([
+      this.prisma.charger.findMany({ orderBy: [{ city: 'asc' }, { code: 'asc' }] }),
+      this.prisma.reservation.findMany({
+        where: { status: 'ACTIVE', startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+        distinct: ['chargerId'],
+        select: { chargerId: true },
+      }),
+    ]);
+    const reserved = new Set(busy.map((r) => r.chargerId));
+    return {
+      startsAt: startsAt.toISOString(),
+      endsAt: endsAt.toISOString(),
+      chargers: chargers.map((charger) => {
+        const reason =
+          charger.status !== 'AVAILABLE' ? 'OUT_OF_SERVICE' : reserved.has(charger.id) ? 'RESERVED' : null;
+        return { chargerId: charger.id, code: charger.code, available: reason === null, reason };
+      }),
+    };
   }
 
   /** Reserved time slots of a charger, for the calendar and for picking a free slot. */
@@ -72,5 +100,6 @@ export function toChargerDto(charger: Charger): ChargerDto {
     longitude: charger.longitude,
     powerKw: charger.powerKw,
     connectorType: charger.connectorType,
+    status: charger.status,
   };
 }

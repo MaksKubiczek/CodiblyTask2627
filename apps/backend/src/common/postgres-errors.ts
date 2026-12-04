@@ -2,6 +2,7 @@
 export const PG_EXCLUSION_VIOLATION = '23P01';
 export const PG_FOREIGN_KEY_VIOLATION = '23503';
 export const PG_CHECK_VIOLATION = '23514';
+export const PG_UNIQUE_VIOLATION = '23505';
 
 /**
  * Extracts the PostgreSQL SQLSTATE from a Prisma error. With driver adapters
@@ -10,6 +11,8 @@ export const PG_CHECK_VIOLATION = '23514';
  * `meta.driverAdapterError.cause`.
  */
 export function postgresErrorCode(error: unknown): string | undefined {
+  // Unique violations have their own Prisma code.
+  if ((error as { code?: unknown })?.code === 'P2002') return PG_UNIQUE_VIOLATION;
   const cause = (error as { meta?: { driverAdapterError?: { cause?: { code?: unknown; originalCode?: unknown } } } })
     ?.meta?.driverAdapterError?.cause;
   const code = cause?.originalCode ?? cause?.code;

@@ -1,7 +1,8 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { uuidParam } from '../common/uuid-param.js';
 import { ChargersService } from './chargers.service.js';
-import type { ChargerDto, OccupancyResponse } from './chargers.types.js';
+import type { AvailabilityResponse, ChargerDto, OccupancyResponse } from './chargers.types.js';
+import { AvailabilityQuery } from './dto/availability.query.js';
 import { OccupancyQuery } from './dto/occupancy.query.js';
 
 @Controller('chargers')
@@ -11,6 +12,12 @@ export class ChargersController {
   @Get()
   list(): Promise<ChargerDto[]> {
     return this.chargers.list();
+  }
+
+  /** Which chargers are free for a time slot. Declared before ':id' so "availability" is not read as an id. */
+  @Get('availability')
+  availability(@Query() query: AvailabilityQuery): Promise<AvailabilityResponse> {
+    return this.chargers.availability(query.startsAt, query.hours);
   }
 
   @Get(':id')
