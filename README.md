@@ -16,6 +16,7 @@ Energy data comes from the public [GB Carbon Intensity API](https://carbonintens
 - [Tech stack](#tech-stack)
 - [Repository layout](#repository-layout)
 - [Running locally](#running-locally)
+- [Deployment](#deployment)
 - [API](#api)
 - [Frontend](#frontend)
 - [Design decisions](#design-decisions)
@@ -31,7 +32,7 @@ Energy data comes from the public [GB Carbon Intensity API](https://carbonintens
 | Backend | Node.js 22, NestJS 12, TypeScript (ESM) |
 | Database | PostgreSQL 17 on [Neon](https://neon.tech) (cloud) / Docker (local), Prisma 7 ORM |
 | Tests | Vitest, Supertest (backend), React Testing Library + jsdom (frontend) |
-| Hosting | _planned:_ backend on Render, frontend on Vercel |
+| Hosting | backend on Render (Frankfurt), frontend on Vercel, database on Neon |
 
 ## Repository layout
 
@@ -71,7 +72,7 @@ _Planned:_ `packages/shared` with API types shared by the web app and a future m
 
 ## Running locally
 
-**Prerequisites:** Node.js 22.22+ (or 24 LTS), npm 11+, and either Docker or a Neon database.
+**Prerequisites:** Node.js 22.12+ (or 24 LTS), npm 11+, and either Docker or a Neon database.
 
 > With npm 10 the install may fail with `Cannot read properties of null (reading 'edgesOut')`, a known npm bug with
 > workspaces. Use `npx npm@11 install` or upgrade npm.
@@ -125,6 +126,34 @@ Configuration is validated at startup; a misconfigured deploy fails fast with a 
 | `npm run build` | build all workspaces |
 | `npm run db:migrate:dev -w @codibly/backend` | create a new migration after changing `schema.prisma` |
 | `npm run db:studio -w @codibly/backend` | browse the database |
+
+## Deployment
+
+| Part | Where | Config |
+|---|---|---|
+| Database | Neon (PostgreSQL 17) | created once; migrations are applied by the backend build |
+| Backend | Render web service (free plan, Frankfurt) | [`render.yaml`](render.yaml) (Blueprint) |
+| Frontend | Vercel (static Vite build) | [`apps/frontend/vercel.json`](apps/frontend/vercel.json) |
+
+**Backend on Render.** Dashboard → *New* → *Blueprint* → this repository. Render reads `render.yaml` and asks for
+the secrets:
+
+- `DATABASE_URL`: Neon **pooled** connection string (host with `-pooler`);
+- `DIRECT_URL`: Neon **direct** connection string (same host without `-pooler`), used by migrations;
+- `CORS_ORIGINS`: the frontend URL, e.g. `https://codibly-task-2627.vercel.app`.
+
+The build installs dependencies, compiles the API, applies new migrations (`prisma migrate deploy`) and runs the
+idempotent seed; the service starts with `node apps/backend/dist/main.js` and Render checks `GET /health`. Pushes to
+`main` that touch the backend redeploy it automatically.
+
+**Frontend on Vercel.** *Add New* → *Project* → import this repository → **Root Directory: `apps/frontend`** →
+environment variable `VITE_API_URL` = the Render URL (e.g. `https://codibly-ev-api.onrender.com`) → *Deploy*.
+`vercel.json` installs the whole workspace from the repository root and builds the SPA; navigation uses the URL
+hash, so no rewrites are needed.
+
+**Free-plan cold start.** Render's free plan stops the backend after 15 idle minutes; the first request then takes up
+to about a minute. The frontend allows for it: requests time out after 60 s, reads are retried once on 502/503/504,
+and after 5 s of loading the page says the server is waking up.
 
 ## API
 
@@ -475,9 +504,12 @@ Beyond the requirements (the list will grow):
 | Database schema, migrations, seed | ✅ done (Neon) |
 | Chargers and reservations API | ✅ done |
 | Frontend | ✅ done |
-| Deployment | ⏳ next |
+| Deployment | ✅ configured (Render + Vercel) |
 
 **Changelog** (newest first):
+
+- **Deployment.** Render Blueprint for the API (migrations and seed in the build, health check), Vercel config for
+  the SPA, Node 22.12+ required, frontend ready for cold starts (60 s timeout, "server is waking up" hint).
 
 - **Consistency and UX.** Idempotent booking (`Idempotency-Key`, unique index, replay on concurrent duplicates),
   double-submit guard in the UI, charger `status` with `OUT_OF_SERVICE` checked under a row lock, availability endpoint
