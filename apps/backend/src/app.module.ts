@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
-import { APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ChargersModule } from './chargers/chargers.module.js';
 import { CommonModule } from './common/common.module.js';
+import { AllExceptionsFilter } from './common/http/all-exceptions.filter.js';
 import { createValidationPipe } from './common/validation.js';
 import { validateEnv } from './config/env.validation.js';
 import { EnergyModule } from './energy/energy.module.js';
@@ -20,7 +21,10 @@ import { ReservationsModule } from './reservations/reservations.module.js';
     ReservationsModule,
   ],
   controllers: [HealthController],
-  // Registered as a provider (not in main.ts) so e2e tests get the same validation.
-  providers: [{ provide: APP_PIPE, useFactory: createValidationPipe }],
+  // Registered as providers (not in main.ts) so e2e tests get the same validation and error format.
+  providers: [
+    { provide: APP_PIPE, useFactory: createValidationPipe },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
+  ],
 })
 export class AppModule {}

@@ -10,6 +10,8 @@ export interface ApiErrorBody {
   code: string;
   message: string;
   details?: unknown;
+  /** Id of the request (also in the X-Request-Id header), added by the exception filter. */
+  requestId?: string;
 }
 
 export function apiError(status: HttpStatus, code: string, message: string, details?: unknown): HttpException {
