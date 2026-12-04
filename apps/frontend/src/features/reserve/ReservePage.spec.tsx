@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { ApiError, api } from '../../api/client';
 import type { Charger, Reservation } from '../../api/types';
 import { renderWithI18n } from '../../test/render';
@@ -48,7 +48,7 @@ describe('ReservePage', () => {
     const closed = await screen.findByRole('radio', { name: /LDN-00/ });
     expect(closed).toBeDisabled();
     expect(screen.getByRole('radio', { name: /LDN-01/ })).toBeChecked();
-    expect(screen.getByText('Out of service')).toBeInTheDocument();
+    expect(within(closed.closest('label')!).getByText('Out of service')).toBeInTheDocument();
   });
 
   it('sends one booking for a double click', async () => {

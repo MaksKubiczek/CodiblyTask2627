@@ -986,3 +986,138 @@ a {
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
+
+/* ---------- Charger map and "nearest to me" ---------- */
+.charger-picker {
+  margin-bottom: 8px;
+}
+.picker-header {
+  align-items: center;
+  margin-bottom: 8px;
+}
+.picker-header .step-title {
+  margin: 0;
+}
+.picker-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 720px) {
+  .picker-layout {
+    grid-template-columns: 1fr;
+  }
+  .charger-map {
+    max-width: 320px;
+    justify-self: center;
+    width: 100%;
+  }
+}
+.charger-map {
+  margin: 0;
+  padding: 8px;
+}
+.charger-map svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.map-land {
+  fill: var(--surface-2);
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.map-land-other {
+  opacity: 0.5;
+}
+.map-charger {
+  cursor: pointer;
+}
+.map-charger.is-unavailable {
+  cursor: not-allowed;
+}
+.map-hit {
+  fill: transparent;
+}
+.map-dot {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+  transition: r 0.15s;
+}
+.map-charger:hover .map-dot {
+  r: 7px;
+}
+.map-charger.is-selected .map-dot {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+.map-charger.is-unavailable .map-dot {
+  fill: var(--text-muted);
+}
+.map-label {
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--text);
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.map-charger.is-unavailable .map-label {
+  fill: var(--text-muted);
+}
+.map-inset-box {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+.map-inset-area {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+.map-inset-line {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.map-inset-title {
+  font-weight: 500;
+}
+.map-you {
+  fill: var(--text);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 0.8125rem;
+  margin-top: 4px;
+}
+.legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.map-legend-available {
+  background: var(--accent);
+}
+.map-legend-unavailable {
+  background: var(--text-muted);
+}
+.map-legend-you {
+  background: var(--text);
+}
+.chip-distance {
+  font-weight: 600;
+}
+.note-warning {
+  color: var(--warning-text);
+}

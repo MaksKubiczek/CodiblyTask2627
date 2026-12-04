@@ -199,15 +199,14 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
     <section className="section" aria-labelledby="reserve-title">
       <h2 id="reserve-title">{editMode ? t('reserve.editTitle') : t('reserve.title')}</h2>
 
-      {editMode && (
+      {/* Shown once the reservation has loaded; the form already holds its values from the link. */}
+      {editMode && editing && (
         <div className="alert alert-info edit-banner">
           <span>
-            {editing
-              ? t('reserve.editing', {
-                  charger: `${editing.charger.code} ${editing.charger.name}`,
-                  start: formatDateTime(editing.startsAt),
-                })
-              : t('reserve.editTitle')}
+            {t('reserve.editing', {
+              charger: `${editing.charger.code} ${editing.charger.name}`,
+              start: formatDateTime(editing.startsAt),
+            })}
           </span>
           <button type="button" className="button button-small" onClick={bookNew}>
             {t('reserve.bookNew')}
