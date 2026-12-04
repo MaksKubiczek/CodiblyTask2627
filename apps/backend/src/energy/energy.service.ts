@@ -51,23 +51,46 @@ export class EnergyService {
     };
   }
 
-  async getChargingWindow(hours: number): Promise<ChargingWindowResponse> {
+  /**
+   * Cleanest window of `hours` full hours. Without `date` the next 48 hours are
+   * searched; with `date` (a UK calendar day: today, tomorrow or the day after)
+   * the window must start and end within that day.
+   */
+  async getChargingWindow(hours: number, date?: string): Promise<ChargingWindowResponse> {
     const { snapshot, stale } = await this.getForecast();
     // Charging cannot start in the past: begin at the next half-hour boundary.
-    const notBefore = ceilToSlot(this.clock.now());
-    const notAfter = new Date(notBefore.getTime() + WINDOW_SEARCH_HORIZON_MS);
+    const earliest = ceilToSlot(this.clock.now());
+    let notBefore = earliest;
+    let notAfter = new Date(earliest.getTime() + WINDOW_SEARCH_HORIZON_MS);
+
+    if (date !== undefined) {
+      const lastDay = addDays(snapshot.today, MIX_DAYS - 1);
+      if (date < snapshot.today || date > lastDay) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'DATE_OUT_OF_RANGE',
+          `date must be one of the forecast days: ${snapshot.today} to ${lastDay} (UK).`,
+        );
+      }
+      const dayStart = startOfUkDay(date);
+      notBefore = dayStart > earliest ? dayStart : earliest;
+      notAfter = startOfUkDay(addDays(date, 1));
+    }
 
     const window = findCleanestWindow(snapshot.intervals, hours, { notBefore, notAfter });
     if (!window) {
       throw apiError(
         HttpStatus.UNPROCESSABLE_ENTITY,
         'INSUFFICIENT_FORECAST_DATA',
-        `The forecast does not contain ${hours} consecutive hour(s) of data in the next 48 hours.`,
+        date === undefined
+          ? `The forecast does not contain ${hours} consecutive hour(s) of data in the next 48 hours.`
+          : `The forecast for ${date} does not contain ${hours} consecutive hour(s) of data that are still ahead.`,
       );
     }
 
     return {
       hours,
+      date: date ?? null,
       start: window.start.toISOString(),
       end: window.end.toISOString(),
       cleanShare: roundShare(window.cleanShare),

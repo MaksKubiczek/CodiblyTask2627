@@ -38,7 +38,20 @@ describe('EnergyController (HTTP)', () => {
 
   it('GET /energy/charging-window passes hours as a number', async () => {
     await request(app.getHttpServer()).get('/energy/charging-window?hours=3').expect(200);
-    expect(energy.getChargingWindow).toHaveBeenCalledWith(3);
+    expect(energy.getChargingWindow).toHaveBeenCalledWith(3, undefined);
+  });
+
+  it('GET /energy/charging-window passes an optional day', async () => {
+    await request(app.getHttpServer()).get('/energy/charging-window?hours=2&date=2026-12-05').expect(200);
+    expect(energy.getChargingWindow).toHaveBeenCalledWith(2, '2026-12-05');
+  });
+
+  it.each([
+    ['05.12.2026', 'date must be a calendar date in the format YYYY-MM-DD, e.g. 2026-12-04'],
+    ['2026-02-30', 'date is not a valid date'],
+  ])('rejects date=%j with 400', async (date, message) => {
+    const response = await request(app.getHttpServer()).get(`/energy/charging-window?hours=2&date=${date}`).expect(400);
+    expect(response.body).toMatchObject({ code: 'VALIDATION_FAILED', message });
   });
 
   it.each([

@@ -13,10 +13,10 @@ export class EnergyController {
     return this.energy.getDailyMix();
   }
 
-  /** Cleanest charging window of `hours` full hours within the next 48 hours. */
+  /** Cleanest charging window of `hours` full hours within the next 48 hours, or within one UK day (`date`). */
   @Get('charging-window')
   getChargingWindow(@Query() query: ChargingWindowQuery): Promise<ChargingWindowResponse> {
-    return this.energy.getChargingWindow(query.hours);
+    return this.energy.getChargingWindow(query.hours, query.date);
   }
 
   /** Half-hourly clean share forecast (for charts). */

@@ -77,6 +77,34 @@ describe('EnergyService', () => {
       expect(result.slots).toHaveLength(6);
     });
 
+    it('limits the search to the chosen UK day, including windows that would cross midnight', async () => {
+      const { service } = setup();
+
+      const today = await service.getChargingWindow(2, '2026-12-03');
+      // From 19:00 (next half hour) to midnight everything is 30% clean; the earliest window wins.
+      expect(today).toMatchObject({ date: '2026-12-03', start: '2026-12-03T19:00:00.000Z', cleanShare: 30 });
+      expect(today.searchRange).toEqual({ from: '2026-12-03T19:00:00.000Z', to: '2026-12-04T00:00:00.000Z' });
+
+      const tomorrow = await service.getChargingWindow(3, '2026-12-04');
+      expect(tomorrow).toMatchObject({ start: '2026-12-04T02:00:00.000Z', cleanShare: 90 });
+
+      const dayAfter = await service.getChargingWindow(6, '2026-12-05');
+      expect(dayAfter).toMatchObject({ start: '2026-12-05T00:00:00.000Z', end: '2026-12-05T06:00:00.000Z', cleanShare: 45 });
+    });
+
+    it('rejects a day outside the forecast with 422 DATE_OUT_OF_RANGE', async () => {
+      const { service } = setup();
+      await expectApiError(service.getChargingWindow(1, '2026-12-02'), 422, 'DATE_OUT_OF_RANGE');
+      await expectApiError(service.getChargingWindow(1, '2026-12-06'), 422, 'DATE_OUT_OF_RANGE');
+    });
+
+    it('answers 422 when too little of the chosen day is left', async () => {
+      const { service } = setup('2026-12-03T20:10:00Z');
+      // 20:30 to midnight is 3.5 hours.
+      await expectApiError(service.getChargingWindow(4, '2026-12-03'), 422, 'INSUFFICIENT_FORECAST_DATA');
+      await expect(service.getChargingWindow(3, '2026-12-03')).resolves.toMatchObject({ start: '2026-12-03T20:30:00.000Z' });
+    });
+
     it('answers 422 when the forecast has no window of the requested length', async () => {
       const { service, client } = setup();
       client.getGeneration.mockResolvedValue(intervalsFrom('2026-12-03T20:00:00Z', [mixWithClean(50)]));

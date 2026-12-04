@@ -33,6 +33,8 @@ export interface SlotDto {
 
 export interface ChargingWindowResponse extends DataFreshness {
   hours: number;
+  /** The UK day the search was limited to, or null for "the next 48 hours". */
+  date: string | null;
   start: string;
   end: string;
   /** Average clean-energy share (%) over the window. */
