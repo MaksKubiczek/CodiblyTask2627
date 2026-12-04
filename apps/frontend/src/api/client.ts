@@ -13,8 +13,11 @@ import { getClientId } from './client-id';
 
 /** Backend origin. Empty in development: Vite proxies /api to the local backend. */
 const API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
-/** A request that takes longer is aborted (a cold-starting free-tier server can be slow, so this is generous). */
-export const REQUEST_TIMEOUT_MS = 20_000;
+/**
+ * A request that takes longer is aborted. Generous on purpose: the free hosting plan puts the
+ * backend to sleep after 15 idle minutes and waking it up takes up to about a minute.
+ */
+export const REQUEST_TIMEOUT_MS = 60_000;
 /** Statuses worth one more try: the server or a proxy in front of it was briefly unavailable. */
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 const RETRY_DELAY_MS = 600;

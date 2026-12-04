@@ -1,26 +1,31 @@
+import { useEffect, useState } from 'react';
 import { ApiError } from '../api/client';
 import { useI18n } from '../i18n/i18n';
 import { errorMessage } from '../lib/errors';
-
-export function Loading({ label }: { label?: string }) {
-  const { t } = useI18n();
-  return (
-    <div className="loading" role="status">
-      <span className="spinner" aria-hidden="true" />
-      {label ?? t('common.loading')}
-    </div>
-  );
-}
 
 /**
  * Placeholder in the shape of the content that is loading (cards or list rows),
  * so the page looks alive and does not jump when the data arrives.
  */
+/** After this long, loading is explained (most likely the free-tier server is waking up). */
+export const SLOW_LOADING_MS = 5000;
+
+function useSlow(): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_LOADING_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return slow;
+}
+
 export function Skeleton({ variant, count = 3 }: { variant: 'row' | 'card' | 'tile'; count?: number }) {
   const { t } = useI18n();
+  const slow = useSlow();
   return (
-    <div className={`skeleton-group skeleton-${variant}s`} role="status" aria-busy="true" aria-live="polite">
-      <span className="visually-hidden">{t('common.loading')}</span>
+    <div className="skeleton-wrapper" role="status" aria-busy="true" aria-live="polite">
+      {slow ? <p className="note slow-hint">{t('common.wakingUp')}</p> : <span className="visually-hidden">{t('common.loading')}</span>}
+      <div className={`skeleton-group skeleton-${variant}s`}>
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className={`skeleton skeleton-${variant}`} aria-hidden="true" style={{ animationDelay: `${i * 120}ms` }}>
           <span className="skeleton-line skeleton-line-short" />
@@ -28,6 +33,7 @@ export function Skeleton({ variant, count = 3 }: { variant: 'row' | 'card' | 'ti
           {variant !== 'row' && <span className="skeleton-line skeleton-line-bar" />}
         </div>
       ))}
+      </div>
     </div>
   );
 }
