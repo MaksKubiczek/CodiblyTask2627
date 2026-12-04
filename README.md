@@ -322,7 +322,7 @@ One page with three tabs (the tab is kept in the URL hash, so reload and the bac
 2. **Book a charger**: a **map of Great Britain** with the chargers (London has an enlarged inset; click a dot to
    choose) next to charger cards (power, connector; out-of-service ones are greyed out). **"Nearest to me"** asks the
    browser for the location, sorts the cards by distance and selects the nearest available charger. Then a booking
-   form with optional **email / phone for notifications** (checked as you type them, remembered on this device only
+   form (the start is a day plus a list of quarter hours, so an invalid time cannot be picked) with optional **email / phone for notifications** (checked as you type them, remembered on this device only
    if you tick it) and a **week calendar** of the selected charger showing booked slots, your own bookings and the
    current selection. Clicking a free hour sets the start. Weeks can be browsed up to the 30-day booking limit.
    **Copy link** shares the form as it is: `#/reserve?charger=LDN-01&start=…&hours=3` opens it filled in.
@@ -410,6 +410,10 @@ the user gets instant feedback; the backend stays the source of truth.
   error or 502/503/504 (a free-tier server waking up), never retries a POST or PATCH on its own, and turns error bodies into an
   `ApiError` with the stable `code` and the request id (shown as an error reference for server errors). The UI never
   parses responses itself.
+- **Only valid start times can be chosen.** Reservations start on a quarter hour, so the start is a date field and a
+  list of the 96 quarter hours (already-past ones greyed out) instead of a free time field, where any minute could be
+  typed. A start from a link or the charging window is moved to the next quarter hour. The server still validates
+  every request (`START_NOT_ALIGNED`), so a tampered form or a direct API call cannot get around the rule.
 - **Routing with parameters, without a router library.** The page and the booking values live in the URL hash
   (`#/reserve?charger=…&start=…&hours=…`, `&edit=<id>` for a change), so links can be shared and bookmarked. Values
   from the address bar are untrusted: each is checked (code format, real date, 1–6 hours, UUID) and invalid ones are
@@ -565,6 +569,9 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ configured (Render + Vercel) |
 
 **Changelog** (newest first):
+
+- **Quarter-hour start picker.** The booking start is a day and a list of quarter hours instead of a free time
+  field; past times of today are disabled and starts from links are aligned.
 
 - **Notifications, changes, map.** Optional email / phone on bookings (validated, normalised, DB check); email
   confirmations through Resend with an `.ics` event (reminder, update, cancel), SMS port logged; `PATCH` to change an

@@ -241,4 +241,50 @@ describe('ReservePage', () => {
       expect(onNavigate).toHaveBeenCalledWith({ charger: 'LDN-01', start: existing.startsAt, hours: 2 });
     });
   });
+
+  describe('start time', () => {
+    it('offers only quarter hours and greys out the ones already past today', async () => {
+      mockApi();
+      renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+      const time = await screen.findByLabelText('Time (every 15 minutes)');
+      const options = within(time).getAllByRole('option') as HTMLOptionElement[];
+      expect(options).toHaveLength(96);
+      expect(options.every((o) => /^\d{2}:(00|15|30|45)$/.test(o.value))).toBe(true);
+      // The pre-filled day is in the future: nothing is disabled.
+      expect(options.filter((o) => o.disabled)).toHaveLength(0);
+    });
+
+    it('moves a start from a link to the next quarter hour', async () => {
+      mockApi();
+      const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
+        id: 'r1',
+        charger: { id: 'c1', code: 'LDN-01', name: '', city: '' },
+        startsAt: draft.startsAt,
+        endsAt: draft.startsAt,
+      } as Reservation);
+      const odd = new Date(start.getTime() + 7 * 60_000).toISOString();
+      const { user } = renderWithI18n(<ReservePage params={{ start: odd, hours: 1 }} onShowReservations={vi.fn()} />);
+
+      expect(await screen.findByLabelText('Time (every 15 minutes)')).toHaveValue('10:15');
+      await user.click(screen.getByRole('button', { name: 'Book' }));
+      expect(create.mock.calls[0][0].startsAt).toBe(new Date(start.getTime() + 15 * 60_000).toISOString());
+    });
+
+    it('books the day and quarter hour picked in the form', async () => {
+      mockApi();
+      const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
+        id: 'r1',
+        charger: { id: 'c1', code: 'LDN-01', name: '', city: '' },
+        startsAt: draft.startsAt,
+        endsAt: draft.startsAt,
+      } as Reservation);
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      await user.selectOptions(await screen.findByLabelText('Time (every 15 minutes)'), '14:45');
+      await user.click(screen.getByRole('button', { name: 'Book' }));
+      const expected = new Date(start);
+      expected.setHours(14, 45);
+      expect(create.mock.calls[0][0].startsAt).toBe(expected.toISOString());
+    });
+  });
 });

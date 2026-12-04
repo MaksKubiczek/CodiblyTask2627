@@ -1121,3 +1121,16 @@ a {
 .note-warning {
   color: var(--warning-text);
 }
+
+.start-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.start-fields legend {
+  font-weight: 600;
+  margin-bottom: 4px;
+}

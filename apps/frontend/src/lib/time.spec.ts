@@ -1,4 +1,4 @@
-import { ceilToMinutes, fromDateTimeLocal, layoutDay, overlaps, startOfWeek, toDateTimeLocal } from './time';
+import { QUARTER_HOURS, ceilToMinutes, fromDateTimeLocal, layoutDay, overlaps, startOfWeek, toDateTimeLocal } from './time';
 
 describe('time helpers', () => {
   it('rounds up to the next quarter hour and keeps aligned times', () => {
@@ -40,5 +40,13 @@ describe('time helpers', () => {
     // 00:00 UTC is 01:00 BST, one hour after local midnight; the day has 25 hours.
     expect(block.top).toBeCloseTo((1 / 25) * 100);
     expect(block.height).toBeCloseTo((5 / 25) * 100);
+  });
+});
+
+describe('QUARTER_HOURS', () => {
+  it('lists every quarter hour of a day', () => {
+    expect(QUARTER_HOURS).toHaveLength(96);
+    expect(QUARTER_HOURS.slice(0, 5)).toEqual(['00:00', '00:15', '00:30', '00:45', '01:00']);
+    expect(QUARTER_HOURS.at(-1)).toBe('23:45');
   });
 });
