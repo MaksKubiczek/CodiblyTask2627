@@ -17,6 +17,7 @@ Energy data comes from the public [GB Carbon Intensity API](https://carbonintens
 - [Repository layout](#repository-layout)
 - [Running locally](#running-locally)
 - [API](#api)
+- [Frontend](#frontend)
 - [Design decisions](#design-decisions)
 - [Testing](#testing)
 - [Extras](#extras)
@@ -26,10 +27,10 @@ Energy data comes from the public [GB Carbon Intensity API](https://carbonintens
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19, TypeScript, Vite |
+| Frontend | React 19, TypeScript, Vite; plain CSS, hand-made SVG charts, own i18n (no UI/chart libraries) |
 | Backend | Node.js 22, NestJS 12, TypeScript (ESM) |
 | Database | PostgreSQL 17 on [Neon](https://neon.tech) (cloud) / Docker (local), Prisma 7 ORM |
-| Tests | Vitest, Supertest |
+| Tests | Vitest, Supertest (backend), React Testing Library + jsdom (frontend) |
 | Hosting | _planned:_ backend on Render, frontend on Vercel |
 
 ## Repository layout
@@ -55,6 +56,14 @@ apps/
       prisma/              database client module
     test/                  end-to-end tests (real database)
   frontend/                React SPA
+    src/
+      api/                 typed API client, response types, anonymous client id
+      i18n/                English and Polish texts, formatters
+      lib/                 pure helpers: dates, calendar layout, CSV/ICS export, client-side rules
+      features/
+        energy/            daily mix cards, forecast chart, charging window
+        reserve/           charger picker, booking form, week calendar
+        reservations/      my reservations, cancel, export
 docker-compose.yml         local PostgreSQL
 ```
 
@@ -86,6 +95,8 @@ npm run dev:backend      # http://localhost:3000
 npm run dev:frontend     # http://localhost:5173
 ```
 
+In development Vite proxies `/api` to `http://localhost:3000`, so the frontend needs no configuration.
+
 ### Environment variables (backend)
 
 | Variable | Required | Description |
@@ -98,11 +109,17 @@ npm run dev:frontend     # http://localhost:5173
 
 Configuration is validated at startup; a misconfigured deploy fails fast with a readable message.
 
+### Environment variables (frontend)
+
+| Variable | Required | Description |
+|---|---|---|
+| `VITE_API_URL` | in production | Backend origin, e.g. `https://codibly-api.onrender.com`. Empty = same origin (the dev proxy). |
+
 ### Useful scripts
 
 | Command | Description |
 |---|---|
-| `npm test` | unit tests of all workspaces |
+| `npm test` | unit tests of all workspaces (backend and frontend) |
 | `npm run test:e2e -w @codibly/backend` | end-to-end tests against the database in `DATABASE_URL` |
 | `npm run lint` | lint all workspaces |
 | `npm run build` | build all workspaces |
@@ -229,6 +246,25 @@ Every error has the same shape. `code` is stable, so clients can show translated
 `400` means a malformed request, `422` a well-formed request that breaks a business rule, `409` a conflict with the
 current state of data.
 
+## Frontend
+
+One page with three tabs (the tab is kept in the URL hash, so reload and the back button work):
+
+1. **Energy mix**: a card per day (today, tomorrow, day after) with the clean share, a 100% stacked bar of the sources
+   and a ★ badge on the cleanest day, plus a one-line summary. Partial days say how much of the day the forecast covers.
+   "Show the numbers" opens a table with every fuel. Below: **best time to charge**: pick 1–6 h, get the start, end
+   and average clean share, highlighted on a 48-hour forecast chart (hover a bar for its value). "Book a charger for
+   this time" opens the booking form already filled in.
+2. **Book a charger**: charger cards (power, connector), a booking form and a **week calendar** of the selected
+   charger showing booked slots, your own bookings and the current selection. Clicking a free hour sets the start.
+   Weeks can be browsed up to the 30-day booking limit.
+3. **My reservations**: upcoming and history, state badges, cancel with confirmation, export to calendar (`.ics`)
+   and CSV.
+
+Errors are shown next to what caused them, in the user's language, from the API's error `code`. A taken slot lists the
+conflicting bookings. The form checks the simple rules (start in the past, quarter hour, 30 days) before sending, so
+the user gets instant feedback; the backend stays the source of truth.
+
 ## Design decisions
 
 ### Architecture
@@ -280,6 +316,29 @@ current state of data.
   - malformed entries in the upstream response are skipped instead of failing the whole request.
 - **Errors with stable codes** let the frontend (and a mobile app) show clear, translated messages.
 
+### Frontend
+
+- **Few dependencies.** React only; no router, UI kit, chart, date or i18n library. The app has three views, two
+  charts and two languages, which a small amount of own code covers well, and the task asks not to add technologies
+  beyond the requirements. Charts are plain SVG/CSS.
+- **Feature folders** (`features/energy`, `features/reserve`, `features/reservations`) with pure helpers in `lib/`,
+  so logic such as the calendar layout or the ICS export is tested without rendering anything.
+- **One typed API client** (`api/client.ts`) adds the `X-Client-Id` header, turns error bodies into an `ApiError` with
+  the stable `code`, and reports network failures as `NETWORK_ERROR`. The UI never parses responses itself.
+- **Anonymous identity.** A random UUID is created on the first visit and kept in `localStorage`; "my reservations" are
+  the reservations of this browser.
+- **Time zones.** Energy days are UK calendar days (labelled by date). All times are shown in the user's own time
+  zone, which is stated under the chart and the calendar. Calendar days are built from local midnight, so DST days
+  with 23 or 25 hours are drawn correctly.
+- **Charts and colours.** Clean sources have their own colours and fossil/other sources are greys, so the green part
+  of each bar stands out and the chart needs only five hues (their order was checked for colour-blind separation in
+  both themes). Coal, oil and "other" are tiny in GB and share one grey in the bar; the numbers table lists them
+  separately. Every chart has a legend and a text or table alternative.
+- **Dark / light mode** follows the OS until the user picks one; **PL / EN** follows the browser language until the
+  user picks one. Both choices are remembered.
+- **Accessibility.** Real form controls (radio groups, labels), visible focus, `role="alert"` for errors, `aria-live`
+  for results, keyboard-reachable calendar cells.
+
 ### Reservations
 
 - **Overlap is decided by the database.** The service just inserts; if PostgreSQL raises the exclusion violation
@@ -305,7 +364,8 @@ current state of data.
 
 ## Testing
 
-Run with `npm test` (unit) and `npm run test:e2e -w @codibly/backend` (needs a database).
+Run with `npm test` (backend and frontend unit/component tests) and `npm run test:e2e -w @codibly/backend` (needs a
+database).
 
 **What is tested and why.** Tests focus on the places where a bug would silently give the user a wrong answer:
 
@@ -318,11 +378,17 @@ Run with `npm test` (unit) and `npm run test:e2e -w @codibly/backend` (needs a d
 | API response mapping | Upstream data may be malformed | malformed entries skipped, missing `data` rejected |
 | Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds** |
 | e2e | The app boots and talks to the real database | `GET /health` |
+| Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping and only active bookings, client-side booking rules |
+| Frontend API client | Every screen relies on it | `X-Client-Id` sent and kept, error body → `ApiError` with code and details, network error, non-JSON error page |
+| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, stale-data warning, booking a chosen charger, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, cancel with/without confirmation, empty state |
+| Translations | A missing Polish text or placeholder would show up as a bug | every key translated, same placeholders in both languages, locale number formats |
 
 The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids ~20 days ahead and
 delete them afterwards, but ideally point them at a separate database (local Docker or a Neon branch).
 
-Not tested on purpose: framework wiring and trivial getters, which add maintenance cost without catching real bugs.
+Frontend tests mock the API client and run in jsdom with a fixed time zone (Europe/London), so date formatting is
+deterministic. Not tested on purpose: framework wiring, trivial getters and CSS, which add maintenance cost without
+catching real bugs; the layout was checked by hand on desktop and mobile widths in both themes.
 
 ## Extras
 
@@ -334,8 +400,14 @@ Beyond the requirements (the list will grow):
 - Overlap protection at the database level (safe under concurrent bookings), with the conflicting slots in the error.
 - Charger occupancy endpoint for the calendar; reservation `state` (upcoming / ongoing / completed / cancelled).
 - Reservation history: cancelled reservations are kept, cancelling is idempotent.
-- Machine-readable error codes ready for a translated (PL/EN) UI.
+- Machine-readable error codes behind a translated (PL/EN) UI.
 - Health check endpoint for the hosting platform.
+- **UI:** Polish / English, dark / light mode, responsive layout (phone to desktop).
+- **Hand-made SVG chart** of the 48-hour clean-energy forecast with the recommended window highlighted and hover values.
+- **One click from "best time to charge" to a pre-filled booking.**
+- **Week calendar** of a charger: booked slots, own bookings, current selection, click a free hour to book it.
+- **Export** of reservations to a calendar (`.ics`, opens in Google Calendar / Outlook / Apple Calendar) and to CSV.
+- Numbers table for the energy mix (exact values, also an accessible alternative to the chart).
 
 ## Status and changelog
 
@@ -345,10 +417,14 @@ Beyond the requirements (the list will grow):
 | Cleanest charging window API | ✅ done |
 | Database schema, migrations, seed | ✅ done (Neon) |
 | Chargers and reservations API | ✅ done |
-| Frontend | ⏳ next |
-| Deployment | ⏳ planned |
+| Frontend | ✅ done |
+| Deployment | ⏳ next |
 
 **Changelog** (newest first):
+
+- **Frontend.** Energy mix cards with the cleanest day, forecast chart, charging window search with a hand-off to
+  booking, charger picker, booking form with a week calendar, my reservations with cancel and ICS/CSV export;
+  PL/EN, dark/light mode, responsive layout; component and unit tests.
 
 - **Reservations API.** Chargers list and occupancy; create, list and cancel reservations per client (`X-Client-Id`);
   overlap → `409 SLOT_TAKEN` from the database constraint; reservation rules as pure functions; e2e tests on PostgreSQL
