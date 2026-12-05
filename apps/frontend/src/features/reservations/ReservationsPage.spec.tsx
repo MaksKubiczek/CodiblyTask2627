@@ -1,5 +1,5 @@
 import { screen } from '@testing-library/react';
-import { api } from '../../api/client';
+import { ApiError, api } from '../../api/client';
 import type { Reservation } from '../../api/types';
 import { renderWithI18n } from '../../test/render';
 import { ReservationsPage } from './ReservationsPage';
@@ -38,10 +38,16 @@ describe('ReservationsPage', () => {
       .mockResolvedValueOnce([base])
       .mockResolvedValueOnce([{ ...base, status: 'CANCELLED', state: 'CANCELLED' }]);
     const cancel = vi.spyOn(api, 'cancelReservation').mockResolvedValue({ ...base, status: 'CANCELLED', state: 'CANCELLED' });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Cancel this reservation?' });
+    expect(dialog).toHaveTextContent("LDN-01 King's Cross, London");
+    expect(dialog).toHaveTextContent('Sat 5 Dec, 04:00 – 07:00');
+    // The safe choice has the focus: Enter does not cancel by accident.
+    expect(screen.getByRole('button', { name: 'Keep it' })).toHaveFocus();
+    expect(cancel).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel it' }));
 
     expect(cancel).toHaveBeenCalledWith('r1');
     expect(await screen.findByText('Cancelled')).toBeInTheDocument();
@@ -51,11 +57,42 @@ describe('ReservationsPage', () => {
   it('does nothing when the user does not confirm', async () => {
     vi.spyOn(api, 'getMyReservations').mockResolvedValue([base]);
     const cancel = vi.spyOn(api, 'cancelReservation');
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
+
+    const cancelButton = await screen.findByRole('button', { name: 'Cancel' });
+    await user.click(cancelButton);
+    await user.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    // Focus goes back to where the user was.
+    expect(cancelButton).toHaveFocus();
+
+    await user.click(cancelButton);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('warns that cancelling an ongoing reservation ends it now', async () => {
+    vi.spyOn(api, 'getMyReservations').mockResolvedValue([{ ...base, state: 'ONGOING' }]);
+    const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Charging is in progress');
+  });
+
+  it('refreshes the list when the reservation ended in the meantime', async () => {
+    const list = vi
+      .spyOn(api, 'getMyReservations')
+      .mockResolvedValueOnce([base])
+      .mockResolvedValueOnce([{ ...base, state: 'COMPLETED' }]);
+    vi.spyOn(api, 'cancelReservation').mockRejectedValue(new ApiError(409, 'RESERVATION_ENDED', 'ended'));
     const { user } = renderWithI18n(<ReservationsPage onBook={vi.fn()} onChange={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(cancel).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel it' }));
+
+    expect(await screen.findByText(/already ended/)).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
   it('shows placeholder rows under the page title while loading', async () => {

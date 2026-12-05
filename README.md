@@ -336,6 +336,11 @@ One page with three tabs (the tab is kept in the URL hash, so reload and the bac
    edit mode: pick another time or charger, the reservation's own slot does not block it), cancel with confirmation,
    export to calendar (`.ics` with a 30-minute reminder) and CSV.
 
+**Every change to data is confirmed first.** Booking, changing and cancelling open a dialog with exactly what is
+about to happen (charger, address, time, duration, notifications; before → after for a change); only "Confirm"
+sends the request. Cancelling is styled as dangerous and the focus starts on "Keep it", so Enter does not cancel by
+accident.
+
 Errors are shown next to what caused them, in the user's language, from the API's error `code`. A taken slot lists the
 conflicting bookings and offers the chargers that are free at that time (one click switches to it). While data loads,
 pages show **skeleton placeholders** in the shape of the content (day tiles, charger cards, reservation rows) under
@@ -420,6 +425,20 @@ the user gets instant feedback; the backend stays the source of truth.
   list of the 96 quarter hours (already-past ones greyed out) instead of a free time field, where any minute could be
   typed. A start from a link or the charging window is moved to the next quarter hour. The server still validates
   every request (`START_NOT_ALIGNED`), so a tampered form or a direct API call cannot get around the rule.
+- **Confirmation dialogs instead of `window.confirm`.** Booking, changing and cancelling are the actions that write to
+  the database, so each asks first in an own accessible dialog (`role="dialog"` / `alertdialog`, `aria-modal`, focus
+  moved in and given back, Tab kept inside, Escape and a click outside go back, no second confirm while the request
+  runs). `window.confirm` cannot show the details, cannot be translated or styled, and blocks the page.
+- **Edge cases around those actions:**
+  - the rules are checked again when the user confirms, because the dialog may have stayed open past the start time;
+  - a charger the user (or a link, or the reservation being changed) chose is never silently swapped for another one
+    when it goes out of service: nothing is selected and the page says why;
+  - "Save changes" stays disabled until the time, duration or charger actually differs (no pointless writes);
+  - cancelling an ongoing reservation warns that it ends the charging now;
+  - when a cancel finds the list out of date (the reservation ended or is gone), the page explains it and reloads the
+    list, instead of a message that disappears with the row;
+  - a double click on the form button opens one dialog, and a double click on "Confirm" sends one request (plus the
+    idempotency key on the server side).
 - **Routing with parameters, without a router library.** The page and the booking values live in the URL hash
   (`#/reserve?charger=…&start=…&hours=…`, `&edit=<id>` for a change), so links can be shared and bookmarked. Values
   from the address bar are untrusted: each is checked (code format, real date, 1–6 hours, UUID) and invalid ones are
@@ -525,7 +544,7 @@ database).
 | Contact and change (HTTP + e2e) | Bad data must not get in; a change must not lose a booking | email/phone normalised and rejected with precise messages, contact not accepted on a change, change to an overlapping-own slot, to another charger, onto a taken slot (stays unchanged), out-of-service charger, someone else's, cancelled → `RESERVATION_NOT_EDITABLE` |
 | Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping, reminder and only active bookings, client-side booking rules, URL parameters (round trip, invalid values dropped), contact checks and normalisation, great-circle distances and the map projection |
 | Frontend API client | Every screen relies on it | `X-Client-Id` sent and kept, `Idempotency-Key` sent, read retried once on 503, booking never retried, timeout, request id kept, error body → `ApiError` with code and details, network error, non-JSON error page |
-| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, cancel with/without confirmation, empty state, contact sent normalised and remembered on request, invalid phone stopped before sending, charger filled in from a shared link, change sent as PATCH without blocking its own slot, a reservation that can no longer be changed, map click selects (not an out-of-service charger), "nearest to me" sorts and selects, denied location explained |
+| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, nothing sent before confirming, booking summary in the dialog, "Go back" sends nothing, cancel dialog with details and the focus on "Keep it", Escape / "Keep it" cancel nothing, ongoing-cancel warning, out-of-date list refreshed with an explanation, unchanged edit cannot be saved, chosen charger out of service not swapped, dialog focus trap / Escape / click outside / no dismiss while pending, empty state, contact sent normalised and remembered on request, invalid phone stopped before sending, charger filled in from a shared link, change sent as PATCH without blocking its own slot, a reservation that can no longer be changed, map click selects (not an out-of-service charger), "nearest to me" sorts and selects, denied location explained |
 | Translations | A missing Polish text or placeholder would show up as a bug | every key translated, same placeholders in both languages, locale number formats |
 
 The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids ~20 days ahead and
@@ -575,6 +594,10 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Confirmations and edge cases.** Accessible confirmation dialog before booking, changing and cancelling, with the
+  details of the operation; rules re-checked on confirm; no silent charger swap; unchanged edits cannot be saved;
+  out-of-date list refreshed with an explanation; warning when cancelling an ongoing reservation.
 
 - **Live.** Deployed: frontend on Vercel, API on Render, database on Neon; checked end to end in production (energy
   mix, charging window, booking from the window, double click → one reservation, change, `SLOT_TAKEN`, cancel, CORS).

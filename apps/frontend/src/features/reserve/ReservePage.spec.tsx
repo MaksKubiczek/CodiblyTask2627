@@ -37,6 +37,7 @@ describe('ReservePage', () => {
 
     await user.click(await screen.findByRole('radio', { name: /MAN-01/ }));
     await user.click(screen.getByRole('button', { name: 'Book' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
     expect(create).toHaveBeenCalledWith({ chargerId: 'c2', startsAt: draft.startsAt, hours: 2 }, expect.any(String));
     expect(await screen.findByText(/Booked MAN-01 Piccadilly/)).toBeInTheDocument();
@@ -59,6 +60,8 @@ describe('ReservePage', () => {
 
     const book = await screen.findByRole('button', { name: 'Book' });
     await user.dblClick(book);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    await user.dblClick(screen.getByRole('button', { name: 'Confirm booking' }));
     finish({ ...({} as Reservation), charger: { id: 'c1', code: 'LDN-01', name: '', city: '' }, startsAt: draft.startsAt, endsAt: draft.startsAt });
 
     expect(create).toHaveBeenCalledTimes(1);
@@ -72,12 +75,15 @@ describe('ReservePage', () => {
 
     const book = await screen.findByRole('button', { name: 'Book' });
     await user.click(book);
+    await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
     await screen.findByText(/Cannot reach the server/);
     await user.click(book);
+    await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
     expect(create.mock.calls[1][1]).toBe(create.mock.calls[0][1]);
 
     await user.selectOptions(screen.getByLabelText('Duration'), '3');
     await user.click(book);
+    await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
     expect(create.mock.calls[2][1]).not.toBe(create.mock.calls[0][1]);
   });
 
@@ -96,6 +102,7 @@ describe('ReservePage', () => {
     const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Book' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
     expect(availability).toHaveBeenCalledWith(draft.startsAt, 2);
     await user.click(await screen.findByRole('button', { name: 'MAN-01' }));
@@ -112,6 +119,7 @@ describe('ReservePage', () => {
     const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Book' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
     expect(await screen.findByText('This charger is already booked at that time. Choose another time or charger.')).toBeInTheDocument();
     expect(screen.getByText('Already booked:').nextElementSibling?.children).toHaveLength(1);
@@ -162,6 +170,7 @@ describe('ReservePage', () => {
       await user.type(screen.getByLabelText('Mobile phone'), '0044 7700 900-123');
       await user.click(screen.getByRole('checkbox', { name: 'Remember on this device' }));
       await user.click(screen.getByRole('button', { name: 'Book' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
       expect(create).toHaveBeenCalledWith(
         { chargerId: 'c1', startsAt: draft.startsAt, hours: 2, contactEmail: 'maks@example.com', contactPhone: '+447700900123' },
@@ -223,6 +232,7 @@ describe('ReservePage', () => {
 
       await user.selectOptions(screen.getByLabelText('Duration'), '3');
       await user.click(screen.getByRole('button', { name: 'Save changes' }));
+      await user.click(await screen.findByRole('button', { name: 'Save the change' }));
 
       expect(reschedule).toHaveBeenCalledWith(existing.id, { chargerId: 'c1', startsAt: draft.startsAt, hours: 3 });
       expect(create).not.toHaveBeenCalled();
@@ -267,6 +277,7 @@ describe('ReservePage', () => {
 
       expect(await screen.findByLabelText('Time (every 15 minutes)')).toHaveValue('10:15');
       await user.click(screen.getByRole('button', { name: 'Book' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
       expect(create.mock.calls[0][0].startsAt).toBe(new Date(start.getTime() + 15 * 60_000).toISOString());
     });
 
@@ -282,9 +293,70 @@ describe('ReservePage', () => {
 
       await user.selectOptions(await screen.findByLabelText('Time (every 15 minutes)'), '14:45');
       await user.click(screen.getByRole('button', { name: 'Book' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
       const expected = new Date(start);
       expected.setHours(14, 45);
       expect(create.mock.calls[0][0].startsAt).toBe(expected.toISOString());
+    });
+  });
+
+  describe('confirmation', () => {
+    it('shows what will be booked and sends nothing until confirmed', async () => {
+      mockApi();
+      const create = vi.spyOn(api, 'createReservation');
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      await user.click(await screen.findByRole('button', { name: 'Book' }));
+      const dialog = screen.getByRole('dialog', { name: 'Confirm your booking' });
+      expect(dialog).toHaveTextContent("LDN-01 King's Cross, York Way, London");
+      expect(dialog).toHaveTextContent('Duration2 h');
+      expect(dialog).toHaveTextContent('Notificationsnone');
+      expect(create).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole('button', { name: 'Go back' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('does not swap a chosen charger that went out of service for another one', async () => {
+      mockApi();
+      vi.spyOn(api, 'getChargers').mockResolvedValue(
+        chargers.map((c) => (c.code === 'MAN-01' ? { ...c, status: 'OUT_OF_SERVICE' as const } : c)),
+      );
+      renderWithI18n(<ReservePage params={{ ...params, charger: 'MAN-01' }} source="link" onShowReservations={vi.fn()} />);
+
+      expect(await screen.findByText('The chosen charger MAN-01 is out of service now. Choose another one.')).toBeInTheDocument();
+      expect(screen.getAllByRole('radio').filter((r) => (r as HTMLInputElement).checked)).toHaveLength(0);
+      expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+    });
+
+    it('waits for a change before saving an edited reservation', async () => {
+      mockApi();
+      const existing: Reservation = {
+        id: '7d0c6a43-1f2e-4b5a-9c8d-0e1f2a3b4c5d',
+        charger: { id: 'c1', code: 'LDN-01', name: "King's Cross", city: 'London' },
+        startsAt: draft.startsAt,
+        endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
+        hours: 2,
+        status: 'ACTIVE',
+        state: 'UPCOMING',
+        createdAt: '',
+        cancelledAt: null,
+        contact: { email: null, phone: null },
+      };
+      vi.spyOn(api, 'getMyReservations').mockResolvedValue([existing]);
+      const { user } = renderWithI18n(
+        <ReservePage params={{ edit: existing.id, charger: 'LDN-01', start: existing.startsAt, hours: 2 }} onShowReservations={vi.fn()} />,
+      );
+
+      expect(await screen.findByText('Change the time, duration or charger to save.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+
+      await user.selectOptions(screen.getByLabelText('Duration'), '3');
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+      const dialog = screen.getByRole('dialog', { name: 'Confirm the change' });
+      expect(dialog).toHaveTextContent(/Now.*12:00.*After the change.*13:00/);
     });
   });
 });

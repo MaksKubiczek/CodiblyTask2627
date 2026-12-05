@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../../api/client';
 import type { AvailabilityResponse, Charger, Reservation, TimeRange } from '../../api/types';
+import { ConfirmDialog, DialogDetails } from '../../components/ConfirmDialog';
 import { ErrorMessage, Skeleton } from '../../components/feedback';
 import { useI18n } from '../../i18n/i18n';
 import type { MessageKey } from '../../i18n/messages';
@@ -31,10 +32,16 @@ interface Props {
   onNavigate?: (params: ReserveParams) => void;
 }
 
-/** A charger that can be booked: chosen by the user if possible, otherwise the first available one. */
+/**
+ * The charger to book. A charger the user (or a link, or the reservation being changed) chose is
+ * never swapped for another one behind their back: if it is out of service, nothing is selected
+ * and the page says why. Without a choice, the first available charger is preselected.
+ */
 function bookableCharger(chargers: Charger[] | undefined, chosenId: string | undefined): string | undefined {
-  const chosen = chargers?.find((c) => c.id === chosenId && c.status === 'AVAILABLE');
-  return chosen?.id ?? chargers?.find((c) => c.status === 'AVAILABLE')?.id;
+  if (chosenId !== undefined) {
+    return chargers?.find((c) => c.id === chosenId && c.status === 'AVAILABLE')?.id;
+  }
+  return chargers?.find((c) => c.status === 'AVAILABLE')?.id;
 }
 
 function conflictsOf(error: unknown): TimeRange[] {
@@ -66,6 +73,8 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   const [submitError, setSubmitError] = useState<unknown>();
   const [result, setResult] = useState<{ reservation: Reservation; kind: 'booked' | 'rescheduled' }>();
   const [submitting, setSubmitting] = useState(false);
+  // The "are you sure?" step between the form and the request.
+  const [confirming, setConfirming] = useState(false);
   const [copied, setCopied] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [alternatives, setAlternatives] = useState<AvailabilityResponse['chargers']>();
@@ -96,7 +105,10 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   const notEditable = params.edit !== undefined && !editMode;
 
   const linkedId = chargers.data?.find((c) => c.code === params.charger)?.id;
-  const selectedId = bookableCharger(chargers.data, chargerId ?? linkedId);
+  const chosenId = chargerId ?? linkedId ?? (editMode ? editing?.charger.id : undefined);
+  const selectedId = bookableCharger(chargers.data, chosenId);
+  const chosenUnavailable = chosenId !== undefined && chargers.data !== undefined && selectedId === undefined;
+
   const charger = chargers.data?.find((c) => c.id === selectedId);
   const weekEnd = addDays(weekStart, 7);
 
@@ -106,11 +118,18 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   );
 
   const start = fromDateTimeLocal(startValue);
+  const end = start ? addHours(start, hours) : null;
+  // Editing: saving the same values would be a pointless write, so the button waits for a change.
+  const unchanged =
+    editMode &&
+    editing !== undefined &&
+    start !== null &&
+    editing.charger.id === selectedId &&
+    new Date(editing.startsAt).getTime() === start.getTime() &&
+    editing.hours === hours;
   const [startDate, startTime] = startValue.split('T');
   // Earlier quarter hours of today are greyed out in the list.
   const earliestStart = toDateTimeLocal(ceilToMinutes(now, 15));
-  const end = start ? addHours(start, hours) : null;
-
   // Occupancy does not disclose owners; the client's own bookings are recognised by their time range.
   const own = (mine.data ?? []).filter((r) => r.status === 'ACTIVE' && r.charger.id === selectedId);
   const isMine = (range: TimeRange) => own.some((r) => sameRange(r, range));
@@ -171,15 +190,34 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
     }
   }
 
-  async function submit(event: FormEvent) {
+  /** Checks the form; null when it may be sent. */
+  function validate(current: Date) {
+    if (!selectedId) return 'CHARGER_REQUIRED' as const;
+    return checkDraft(start, hours, current) ?? (editMode ? null : checkContact(contact));
+  }
+
+  /** Step 1: check the form and ask for confirmation. Nothing is sent yet. */
+  function submit(event: FormEvent) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || confirming) return;
     resetFeedback();
     const current = new Date();
     setNow(current);
-    if (!selectedId) return setClientError('CHARGER_REQUIRED');
-    const violation = checkDraft(start, hours, current) ?? (editMode ? null : checkContact(contact));
+    const violation = validate(current);
     if (violation) return setClientError(violation);
+    setConfirming(true);
+  }
+
+  /** Step 2: confirmed. The dialog may have stayed open for a while, so the rules are checked again. */
+  async function send() {
+    if (inFlight.current) return;
+    const current = new Date();
+    setNow(current);
+    const violation = validate(current);
+    if (violation || !selectedId) {
+      setConfirming(false);
+      return setClientError(violation ?? 'CHARGER_REQUIRED');
+    }
 
     inFlight.current = true;
     setSubmitting(true);
@@ -206,6 +244,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
     } finally {
       inFlight.current = false;
       setSubmitting(false);
+      setConfirming(false);
       setRefresh((v) => v + 1);
     }
   }
@@ -213,6 +252,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   if (chargers.error !== undefined) return <ErrorMessage error={chargers.error} onRetry={chargers.reload} />;
 
   const conflicts = conflictsOf(submitError);
+  const span = (from: Date | string, to: Date | string) => `${formatDateTime(from)} – ${formatTime(to)}`;
   const bookNew = () => onNavigate?.({ charger: params.charger, start: params.start, hours: params.hours });
 
   return (
@@ -239,6 +279,12 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
           <button type="button" className="button button-small" onClick={bookNew}>
             {t('reserve.bookNew')}
           </button>
+        </div>
+      )}
+
+      {chosenUnavailable && (
+        <div className="alert alert-warning" role="alert">
+          {t('reserve.chosenUnavailable', { charger: chargers.data?.find((c) => c.id === chosenId)?.code ?? '' })}
         </div>
       )}
 
@@ -418,8 +464,13 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
             </div>
           )}
 
+          {unchanged && <p className="note">{t('reserve.noChanges')}</p>}
           <div className="form-actions">
-            <button type="submit" className="button button-primary" disabled={submitting || !selectedId || notEditable}>
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={submitting || confirming || !selectedId || notEditable || unchanged}
+            >
               {editMode
                 ? submitting
                   ? t('reserve.saving')
@@ -456,6 +507,41 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
           <p className="note">{t('common.timezoneNote', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone })}</p>
         </div>
       </div>
+
+      {charger && start && end && (
+        <ConfirmDialog
+          open={confirming}
+          title={editMode ? t('confirm.changeTitle') : t('confirm.bookTitle')}
+          confirmLabel={editMode ? t('confirm.changeAction') : t('confirm.bookAction')}
+          pendingLabel={editMode ? t('reserve.saving') : t('reserve.submitting')}
+          cancelLabel={t('confirm.back')}
+          pending={submitting}
+          onConfirm={() => void send()}
+          onCancel={() => setConfirming(false)}
+        >
+          {editMode && editing ? (
+            <DialogDetails
+              rows={[
+                [t('confirm.before'), `${editing.charger.code} ${editing.charger.name} · ${span(editing.startsAt, editing.endsAt)}`],
+                [t('confirm.after'), `${charger.code} ${charger.name} · ${span(start, end)}`],
+              ]}
+            />
+          ) : (
+            <DialogDetails
+              rows={[
+                [t('confirm.charger'), `${charger.code} ${charger.name}, ${charger.address}, ${charger.city}`],
+                [t('confirm.when'), span(start, end)],
+                [t('confirm.duration'), t('common.hours', { count: hours })],
+                [
+                  t('confirm.notifications'),
+                  Object.values(contactFields(contact)).join(', ') || t('confirm.noNotifications'),
+                ],
+              ]}
+            />
+          )}
+          <p className="note">{editMode ? t('confirm.changeNote') : t('confirm.bookNote')}</p>
+        </ConfirmDialog>
+      )}
     </section>
   );
 }
