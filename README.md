@@ -9,7 +9,11 @@ A web app for electric-vehicle drivers that lets them:
 Energy data comes from the public [GB Carbon Intensity API](https://carbonintensity.github.io/api-definitions/#get-generation-from-to).
 **Clean energy** means biomass, nuclear, hydro, wind and solar. The clean share is the sum of their shares in the mix.
 
-> 🚧 **Work in progress.** See [Status and changelog](#status-and-changelog) for what is done.
+**Live demo:** [codiblytask2627.vercel.app](https://codiblytask2627.vercel.app) · API:
+[codibly-ev-api.onrender.com](https://codibly-ev-api.onrender.com/health)
+
+> The API runs on Render's free plan and sleeps after 15 idle minutes: the first request may take up to a minute
+> (the app says the server is waking up).
 
 ## Contents
 
@@ -133,6 +137,8 @@ Configuration is validated at startup; a misconfigured deploy fails fast with a 
 | `npm run db:studio -w @codibly/backend` | browse the database |
 
 ## Deployment
+
+Live: **https://codiblytask2627.vercel.app** (frontend) and **https://codibly-ev-api.onrender.com** (API).
 
 | Part | Where | Config |
 |---|---|---|
@@ -566,9 +572,12 @@ Beyond the requirements (the list will grow):
 | Database schema, migrations, seed | ✅ done (Neon) |
 | Chargers and reservations API | ✅ done |
 | Frontend | ✅ done |
-| Deployment | ✅ configured (Render + Vercel) |
+| Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Live.** Deployed: frontend on Vercel, API on Render, database on Neon; checked end to end in production (energy
+  mix, charging window, booking from the window, double click → one reservation, change, `SLOT_TAKEN`, cancel, CORS).
 
 - **Quarter-hour start picker.** The booking start is a day and a list of quarter hours instead of a free time
   field; past times of today are disabled and starts from links are aligned.
