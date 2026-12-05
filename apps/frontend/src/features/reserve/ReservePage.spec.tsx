@@ -239,6 +239,20 @@ describe('ReservePage', () => {
       expect(await screen.findByText(/Changed: LDN-01/)).toBeInTheDocument();
     });
 
+    it('keeps the time of a reservation booked under the earlier 15-minute rule', async () => {
+      mockApi();
+      const legacyStart = new Date(start.getTime() + 15 * 60_000).toISOString();
+      const legacy = { ...existing, startsAt: legacyStart, endsAt: new Date(start.getTime() + 135 * 60_000).toISOString() };
+      vi.spyOn(api, 'getMyReservations').mockResolvedValue([legacy]);
+      renderWithI18n(<ReservePage params={{ ...editParams, start: legacyStart }} onShowReservations={vi.fn()} />);
+
+      const time = await screen.findByLabelText('Time (every 30 minutes)');
+      expect(time).toHaveValue('10:15');
+      // Its own time is listed once, among the half hours; nothing changed yet, so nothing to save.
+      expect(within(time).getAllByRole('option')).toHaveLength(49);
+      expect(await screen.findByText('Change the time, duration or charger to save.')).toBeInTheDocument();
+    });
+
     it('offers a new booking when the reservation can no longer be changed', async () => {
       mockApi();
       vi.spyOn(api, 'getMyReservations').mockResolvedValue([{ ...existing, status: 'CANCELLED', state: 'CANCELLED' }]);
@@ -253,18 +267,18 @@ describe('ReservePage', () => {
   });
 
   describe('start time', () => {
-    it('offers only quarter hours and greys out the ones already past today', async () => {
+    it('offers only half hours and greys out the ones already past today', async () => {
       mockApi();
       renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
-      const time = await screen.findByLabelText('Time (every 15 minutes)');
+      const time = await screen.findByLabelText('Time (every 30 minutes)');
       const options = within(time).getAllByRole('option') as HTMLOptionElement[];
-      expect(options).toHaveLength(96);
-      expect(options.every((o) => /^\d{2}:(00|15|30|45)$/.test(o.value))).toBe(true);
+      expect(options).toHaveLength(48);
+      expect(options.every((o) => /^\d{2}:(00|30)$/.test(o.value))).toBe(true);
       // The pre-filled day is in the future: nothing is disabled.
       expect(options.filter((o) => o.disabled)).toHaveLength(0);
     });
 
-    it('moves a start from a link to the next quarter hour', async () => {
+    it('moves a start from a link to the next half hour', async () => {
       mockApi();
       const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
         id: 'r1',
@@ -275,13 +289,13 @@ describe('ReservePage', () => {
       const odd = new Date(start.getTime() + 7 * 60_000).toISOString();
       const { user } = renderWithI18n(<ReservePage params={{ start: odd, hours: 1 }} onShowReservations={vi.fn()} />);
 
-      expect(await screen.findByLabelText('Time (every 15 minutes)')).toHaveValue('10:15');
+      expect(await screen.findByLabelText('Time (every 30 minutes)')).toHaveValue('10:30');
       await user.click(screen.getByRole('button', { name: 'Book' }));
       await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
-      expect(create.mock.calls[0][0].startsAt).toBe(new Date(start.getTime() + 15 * 60_000).toISOString());
+      expect(create.mock.calls[0][0].startsAt).toBe(new Date(start.getTime() + 30 * 60_000).toISOString());
     });
 
-    it('books the day and quarter hour picked in the form', async () => {
+    it('books the day and half hour picked in the form', async () => {
       mockApi();
       const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
         id: 'r1',
@@ -291,11 +305,11 @@ describe('ReservePage', () => {
       } as Reservation);
       const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
-      await user.selectOptions(await screen.findByLabelText('Time (every 15 minutes)'), '14:45');
+      await user.selectOptions(await screen.findByLabelText('Time (every 30 minutes)'), '14:30');
       await user.click(screen.getByRole('button', { name: 'Book' }));
       await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
       const expected = new Date(start);
-      expected.setHours(14, 45);
+      expected.setHours(14, 30);
       expect(create.mock.calls[0][0].startsAt).toBe(expected.toISOString());
     });
   });

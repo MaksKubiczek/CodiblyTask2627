@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { TimeRange } from '../../api/types';
 import { useI18n } from '../../i18n/i18n';
-import { addDays, addHours, layoutDay, overlaps, sameDay } from '../../lib/time';
+import { START_GRANULARITY_MINUTES } from '../../lib/reservation-rules';
+import { addDays, addHours, ceilToMinutes, layoutDay, overlaps, sameDay } from '../../lib/time';
 
 export interface CalendarBlock extends TimeRange {
   kind: 'booked' | 'mine' | 'selection';
@@ -88,8 +89,8 @@ export function WeekCalendar({ title, weekStart, blocks, now, canGoBack, canGoFo
                 const end = addHours(start, 1);
                 const past = end <= now;
                 const busy = taken.some((b) => overlaps(start, end, new Date(b.startsAt), new Date(b.endsAt)));
-                // The current hour can still be booked from the next quarter hour.
-                const pickAt = start < now ? new Date(Math.ceil(now.getTime() / 900_000) * 900_000) : start;
+                // The current hour can still be booked from the next half hour.
+                const pickAt = start < now ? ceilToMinutes(now, START_GRANULARITY_MINUTES) : start;
                 return (
                   <button
                     key={h}

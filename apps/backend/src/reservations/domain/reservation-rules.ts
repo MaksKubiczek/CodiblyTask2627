@@ -8,8 +8,12 @@
 
 export const MIN_RESERVATION_HOURS = 1;
 export const MAX_RESERVATION_HOURS = 6;
-/** Reservations start on a quarter hour (10:00, 10:15, ...). Keeps the calendar readable. */
-export const START_GRANULARITY_MINUTES = 15;
+/**
+ * Reservations start on a half hour (10:00, 10:30, ...), the same grid as the half-hourly
+ * carbon intensity forecast, so the clean share of a reservation is exact (no partial intervals)
+ * and the cleanest charging window can always be booked as it is.
+ */
+export const START_GRANULARITY_MINUTES = 30;
 /** How far ahead a reservation can be made. */
 export const MAX_DAYS_AHEAD = 30;
 
@@ -48,7 +52,7 @@ export function checkNewReservation(startsAt: Date, hours: number, now: Date): R
   if (startsAt.getTime() % (START_GRANULARITY_MINUTES * 60 * 1000) !== 0) {
     return {
       code: 'START_NOT_ALIGNED',
-      message: `A reservation must start on a ${START_GRANULARITY_MINUTES}-minute boundary (e.g. 10:00, 10:15).`,
+      message: `A reservation must start on a ${START_GRANULARITY_MINUTES}-minute boundary (e.g. 10:00, 10:30).`,
     };
   }
   if (startsAt.getTime() - now.getTime() > MAX_DAYS_AHEAD * DAY_MS) {

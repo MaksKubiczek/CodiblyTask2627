@@ -8,7 +8,7 @@ export class CreateReservationDto {
   @IsUUID('all', { message: 'chargerId must be a UUID' })
   chargerId: string;
 
-  /** Start time with a time zone, on a 15-minute boundary, not in the past. */
+  /** Start time with a time zone, on a 30-minute boundary, not in the past. */
   @IsDefined({ message: 'startsAt is required' })
   @IsIsoDateTime()
   startsAt: string;

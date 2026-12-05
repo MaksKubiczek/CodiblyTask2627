@@ -11,7 +11,7 @@ const at = (iso: string) => new Date(iso);
 
 describe('checkNewReservation', () => {
   it('accepts a valid reservation', () => {
-    expect(checkNewReservation(at('2026-12-04T10:15:00Z'), 3, now)).toBeNull();
+    expect(checkNewReservation(at('2026-12-04T10:30:00Z'), 3, now)).toBeNull();
   });
 
   it.each([0, 7, 2.5, -1])('rejects a duration of %s hours', (hours) => {
@@ -23,13 +23,16 @@ describe('checkNewReservation', () => {
   });
 
   it('accepts a start exactly now when it is on a boundary', () => {
-    const boundary = at('2026-12-03T18:45:00Z');
+    const boundary = at('2026-12-03T18:30:00Z');
     expect(checkNewReservation(boundary, 1, boundary)).toBeNull();
   });
 
-  it.each(['2026-12-04T10:10:00Z', '2026-12-04T10:00:30Z'])('rejects a start not on a quarter hour (%s)', (iso) => {
-    expect(checkNewReservation(at(iso), 1, now)?.code).toBe('START_NOT_ALIGNED');
-  });
+  it.each(['2026-12-04T10:15:00Z', '2026-12-04T10:45:00Z', '2026-12-04T10:10:00Z', '2026-12-04T10:00:30Z'])(
+    'rejects a start not on a half hour (%s)',
+    (iso) => {
+      expect(checkNewReservation(at(iso), 1, now)?.code).toBe('START_NOT_ALIGNED');
+    },
+  );
 
   it('accepts 30 days ahead and rejects more', () => {
     expect(checkNewReservation(at('2027-01-02T18:30:00Z'), 1, now)).toBeNull();

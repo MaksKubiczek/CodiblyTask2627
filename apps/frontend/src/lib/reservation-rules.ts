@@ -6,7 +6,8 @@
 import { DAY_MS, MINUTE_MS } from './time';
 
 export const RESERVATION_HOURS = [1, 2, 3, 4, 5, 6] as const;
-export const START_GRANULARITY_MINUTES = 15;
+/** Reservations start on a half hour, the grid of the half-hourly forecast (as the backend). */
+export const START_GRANULARITY_MINUTES = 30;
 export const MAX_DAYS_AHEAD = 30;
 
 export type DraftError = 'START_REQUIRED' | 'START_IN_PAST' | 'START_NOT_ALIGNED' | 'TOO_FAR_AHEAD' | 'INVALID_DURATION';

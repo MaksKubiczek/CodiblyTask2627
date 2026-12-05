@@ -35,11 +35,13 @@ export function ceilToMinutes(date: Date, minutes: number): Date {
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
-/** Every quarter hour of a day as "HH:mm": "00:00", "00:15", … "23:45". */
-export const QUARTER_HOURS: readonly string[] = Array.from(
-  { length: 96 },
-  (_, i) => `${pad(Math.floor(i / 4))}:${pad((i % 4) * 15)}`,
-);
+/** Every start time of a day as "HH:mm", `stepMinutes` apart: "00:00", "00:30", … "23:30" for 30. */
+export function timesOfDay(stepMinutes: number): string[] {
+  return Array.from({ length: (24 * 60) / stepMinutes }, (_, i) => {
+    const minutes = i * stepMinutes;
+    return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+  });
+}
 
 /** Value for <input type="datetime-local">, e.g. "2026-12-04T18:30". */
 export function toDateTimeLocal(date: Date): string {

@@ -271,7 +271,7 @@ nothing new: the response is the reservation from the first request, with status
 `Idempotent-Replayed: true`. Reusing a key for a different booking answers `422 IDEMPOTENCY_KEY_REUSED`.
 
 **Reservation rules:** 1–6 full hours (the client sends `hours`, the end is derived), not in the past, start on a
-15-minute boundary, at most 30 days ahead, no overlap with another active reservation of the same charger
+30-minute boundary (:00 or :30), at most 30 days ahead, no overlap with another active reservation of the same charger
 (back-to-back is fine; different chargers can be booked at the same time).
 
 ### `GET /health`
@@ -328,7 +328,7 @@ One page with three tabs (the tab is kept in the URL hash, so reload and the bac
 2. **Book a charger**: a **map of Great Britain** with the chargers (London has an enlarged inset; click a dot to
    choose) next to charger cards (power, connector; out-of-service ones are greyed out). **"Nearest to me"** asks the
    browser for the location, sorts the cards by distance and selects the nearest available charger. Then a booking
-   form (the start is a day plus a list of quarter hours, so an invalid time cannot be picked) with optional **email / phone for notifications** (checked as you type them, remembered on this device only
+   form (the start is a day plus a list of half hours, so an invalid time cannot be picked) with optional **email / phone for notifications** (checked as you type them, remembered on this device only
    if you tick it) and a **week calendar** of the selected charger showing booked slots, your own bookings and the
    current selection. Clicking a free hour sets the start. Weeks can be browsed up to the 30-day booking limit.
    **Copy link** shares the form as it is: `#/reserve?charger=LDN-01&start=…&hours=3` opens it filled in.
@@ -344,7 +344,7 @@ accident.
 Errors are shown next to what caused them, in the user's language, from the API's error `code`. A taken slot lists the
 conflicting bookings and offers the chargers that are free at that time (one click switches to it). While data loads,
 pages show **skeleton placeholders** in the shape of the content (day tiles, charger cards, reservation rows) under
-the page title, instead of a blank page. The form checks the simple rules (start in the past, quarter hour, 30 days) before sending, so
+the page title, instead of a blank page. The form checks the simple rules (start in the past, half hour, 30 days) before sending, so
 the user gets instant feedback; the backend stays the source of truth.
 
 ## Design decisions
@@ -421,9 +421,9 @@ the user gets instant feedback; the backend stays the source of truth.
   error or 502/503/504 (a free-tier server waking up), never retries a POST or PATCH on its own, and turns error bodies into an
   `ApiError` with the stable `code` and the request id (shown as an error reference for server errors). The UI never
   parses responses itself.
-- **Only valid start times can be chosen.** Reservations start on a quarter hour, so the start is a date field and a
-  list of the 96 quarter hours (already-past ones greyed out) instead of a free time field, where any minute could be
-  typed. A start from a link or the charging window is moved to the next quarter hour. The server still validates
+- **Only valid start times can be chosen.** Reservations start on a half hour, so the start is a date field and a
+  list of the 48 half hours (already-past ones greyed out) instead of a free time field, where any minute could be
+  typed. A start from a link is moved to the next half hour; a reservation being changed keeps its own time. The server still validates
   every request (`START_NOT_ALIGNED`), so a tampered form or a direct API call cannot get around the rule.
 - **Confirmation dialogs instead of `window.confirm`.** Booking, changing and cancelling are the actions that write to
   the database, so each asks first in an own accessible dialog (`role="dialog"` / `alertdialog`, `aria-modal`, focus
@@ -488,14 +488,15 @@ the user gets instant feedback; the backend stays the source of truth.
 - **The client sends `startsAt` + `hours`, not an end time.** A reservation is then always a whole number of hours by
   construction; the database check constraint is the second line of defence.
 - **Times must include a time zone** (`Z` or `+01:00`). A bare `2026-12-04T10:00` is ambiguous and is rejected.
-- **Extra rules of my own**, documented in the API: starts on a quarter hour (a readable calendar, and the cleanest
-  window always starts on a half hour, so it can be booked directly) and at most 30 days ahead.
-- **Open question: 15- or 30-minute starts.** The forecast comes in 30-minute intervals, and the clean share of a
-  reservation is only exact when it starts on an interval boundary. A start at 11:45 covers half of the 11:30–12:00
-  interval, so its share would need weights, and even weights assume the mix is constant within the interval, which
-  it is not. Today the app never shows a clean share for an arbitrary reservation, so nothing is wrong yet, but any
-  "how green is my booking" feature would be approximate. Restricting starts to :00 and :30 would match the data and
-  the charging window (it already starts on a half hour) at the cost of some flexibility; to be decided.
+- **Extra rules of my own**, documented in the API: starts on a half hour and at most 30 days ahead.
+- **Why 30 minutes, not 15.** Starts used to be on a quarter hour. The forecast comes in 30-minute intervals, and the
+  clean share of a reservation is only exact when it starts on an interval boundary: a start at 11:45 covers half of
+  the 11:30–12:00 interval, so its share would need weights, and even weights assume the mix is constant within the
+  interval, which it is not. Half-hour starts match the data, the cleanest window (which always starts on a half
+  hour) can still be booked as it is, and the calendar stays readable. Reservations made under the old rule stay
+  valid; when one of them is changed, its own time is kept in the list, and a new time must be on a half hour. In time
+  zones with a 15- or 45-minute offset (e.g. Nepal) the half hours fall on :15 / :45 local time; the app targets UK
+  chargers, so the grid follows UTC, like the forecast.
 - **Cancelling is a soft delete** (`status = CANCELLED`, `cancelledAt`): the user keeps a history, and the exclusion
   constraint ignores cancelled rows, so the slot is free again. Cancelling is idempotent, allowed for upcoming and
   ongoing reservations (frees the charger early) and refused for finished ones. The write is conditional (still
@@ -542,7 +543,7 @@ database).
 |---|---|---|
 | Domain calculations (most tests) | The core value of the app; easy to get subtly wrong | window crossing midnight, gaps in data, ties, 1 h and 6 h windows, partial days, DST days with 46/50 slots, fuels missing from a slot |
 | Energy service | Behaviour when the outside world misbehaves | cache TTL, one request for concurrent callers, stale fallback, 503 without data, no stale data after the UK day changes |
-| Reservation rules | Decide what a user may book or cancel | 1–6 h, past by one minute, exactly now, quarter-hour alignment, 30-day limit, derived state at boundaries, cancelling finished / cancelled reservations |
+| Reservation rules | Decide what a user may book or cancel | 1–6 h, past by one minute, exactly now, half-hour alignment (:15 / :45 rejected), 30-day limit, derived state at boundaries, cancelling finished / cancelled reservations |
 | Reservation and charger services (mocked Prisma) | Every branch of the workflow, incl. database errors that are hard to provoke on purpose | lock taken before insert / move, out-of-service and vanished charger, exclusion violation → `SLOT_TAKEN` with conflicts (own reservation excluded on a change), FK → 404, unexpected errors not hidden, idempotent replay (also after the start passed), key reused for another charger / start / duration → 422, losing a concurrent duplicate returns the winner, unchanged change writes nothing, row changed between read and write → 409, concurrent cancels notify once, notification failure or hang never affects the booking, availability reasons, occupancy range limits |
 | Shared validators | Wrong dates must not get in, valid ones must | `+05:45` offsets, 29 February only in leap years, impossible days and hours, missing time zone, Postgres error shapes of the driver adapter |
 | HTTP layer | The contract clients rely on | `hours`, `startsAt`, `chargerId` validation (missing, wrong type, no time zone, impossible date, unknown fields), `X-Client-Id` required, precise error messages |
@@ -605,9 +606,13 @@ Beyond the requirements (the list will grow):
 
 **Changelog** (newest first):
 
+- **Half-hour starts.** Reservations start on :00 or :30 (was every 15 minutes), matching the half-hourly forecast so
+  the clean share of a reservation can be computed exactly; the picker lists 48 times; older 15-minute reservations
+  stay valid and keep their time when changed.
+
 - **Service unit tests.** `ReservationsService` and `ChargersService` tested with a mocked Prisma, plus the shared
   validators (backend line coverage 65% → 94%). Fixed on the way: two concurrent cancels sent two notifications, and
-  a reservation ending between reading and writing could still be cancelled. Noted the open 15 vs 30-minute question.
+  a reservation ending between reading and writing could still be cancelled. Noted the 15 vs 30-minute question.
 
 - **Confirmations and edge cases.** Accessible confirmation dialog before booking, changing and cancelling, with the
   details of the operation; rules re-checked on confirm; no silent charger swap; unchanged edits cannot be saved;

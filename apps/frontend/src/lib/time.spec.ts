@@ -1,9 +1,10 @@
-import { QUARTER_HOURS, ceilToMinutes, fromDateTimeLocal, layoutDay, overlaps, startOfWeek, toDateTimeLocal } from './time';
+import { ceilToMinutes, fromDateTimeLocal, layoutDay, overlaps, startOfWeek, timesOfDay, toDateTimeLocal } from './time';
 
 describe('time helpers', () => {
-  it('rounds up to the next quarter hour and keeps aligned times', () => {
-    expect(ceilToMinutes(new Date('2026-12-04T10:01:00Z'), 15).toISOString()).toBe('2026-12-04T10:15:00.000Z');
-    expect(ceilToMinutes(new Date('2026-12-04T10:15:00Z'), 15).toISOString()).toBe('2026-12-04T10:15:00.000Z');
+  it('rounds up to the next half hour and keeps aligned times', () => {
+    expect(ceilToMinutes(new Date('2026-12-04T10:01:00Z'), 30).toISOString()).toBe('2026-12-04T10:30:00.000Z');
+    expect(ceilToMinutes(new Date('2026-12-04T10:30:00Z'), 30).toISOString()).toBe('2026-12-04T10:30:00.000Z');
+    expect(ceilToMinutes(new Date('2026-12-04T10:30:00.001Z'), 30).toISOString()).toBe('2026-12-04T11:00:00.000Z');
   });
 
   it('round-trips datetime-local values and rejects invalid ones', () => {
@@ -43,10 +44,12 @@ describe('time helpers', () => {
   });
 });
 
-describe('QUARTER_HOURS', () => {
-  it('lists every quarter hour of a day', () => {
-    expect(QUARTER_HOURS).toHaveLength(96);
-    expect(QUARTER_HOURS.slice(0, 5)).toEqual(['00:00', '00:15', '00:30', '00:45', '01:00']);
-    expect(QUARTER_HOURS.at(-1)).toBe('23:45');
+describe('timesOfDay', () => {
+  it('lists every half hour of a day', () => {
+    const times = timesOfDay(30);
+    expect(times).toHaveLength(48);
+    expect(times.slice(0, 3)).toEqual(['00:00', '00:30', '01:00']);
+    expect(times.at(-1)).toBe('23:30');
+    expect(timesOfDay(15)).toHaveLength(96);
   });
 });

@@ -6,7 +6,13 @@ import { ErrorMessage, Skeleton } from '../../components/feedback';
 import { useI18n } from '../../i18n/i18n';
 import type { MessageKey } from '../../i18n/messages';
 import { checkContact, contactFields, loadContact, saveContact, type ContactError } from '../../lib/contact';
-import { checkDraft, MAX_DAYS_AHEAD, RESERVATION_HOURS, type DraftError } from '../../lib/reservation-rules';
+import {
+  checkDraft,
+  MAX_DAYS_AHEAD,
+  RESERVATION_HOURS,
+  START_GRANULARITY_MINUTES,
+  type DraftError,
+} from '../../lib/reservation-rules';
 import { shareUrl, type ReserveParams } from '../../lib/route';
 import {
   addDays,
@@ -14,7 +20,7 @@ import {
   ceilToMinutes,
   fromDateTimeLocal,
   HOUR_MS,
-  QUARTER_HOURS,
+  timesOfDay,
   startOfWeek,
   toDateTimeLocal,
 } from '../../lib/time';
@@ -50,6 +56,9 @@ function conflictsOf(error: unknown): TimeRange[] {
   return details?.conflicts ?? [];
 }
 
+/** The start times offered in the form: every half hour of the day. */
+const START_TIMES = timesOfDay(START_GRANULARITY_MINUTES);
+
 const sameRange = (a: TimeRange, b: TimeRange) =>
   new Date(a.startsAt).getTime() === new Date(b.startsAt).getTime() &&
   new Date(a.endsAt).getTime() === new Date(b.endsAt).getTime();
@@ -60,8 +69,10 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   const [now, setNow] = useState(() => new Date());
   const chargers = useAsync(() => api.getChargers(), []);
   const [chargerId, setChargerId] = useState<string>();
-  // Reservations start on a quarter hour, so a start from a link is moved to the next one.
-  const initialStart = params.start ? ceilToMinutes(new Date(params.start), 15) : null;
+  // Reservations start on a half hour, so a start from a link is moved to the next one. A reservation being
+  // changed keeps its own time, even one booked under the earlier 15-minute rule, so nothing moves unasked.
+  const linkStart = params.start ? new Date(params.start) : null;
+  const initialStart = linkStart && !params.edit ? ceilToMinutes(linkStart, START_GRANULARITY_MINUTES) : linkStart;
   const [startValue, setStartValue] = useState(() =>
     toDateTimeLocal(initialStart ?? ceilToMinutes(new Date(Date.now() + HOUR_MS), 60)),
   );
@@ -128,8 +139,10 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
     new Date(editing.startsAt).getTime() === start.getTime() &&
     editing.hours === hours;
   const [startDate, startTime] = startValue.split('T');
-  // Earlier quarter hours of today are greyed out in the list.
-  const earliestStart = toDateTimeLocal(ceilToMinutes(now, 15));
+  // Earlier start times of today are greyed out in the list.
+  const earliestStart = toDateTimeLocal(ceilToMinutes(now, START_GRANULARITY_MINUTES));
+  // A reservation booked under the earlier 15-minute rule keeps its time in the list while it is being changed.
+  const startTimes = START_TIMES.includes(startTime) ? START_TIMES : [...START_TIMES, startTime].sort();
   // Occupancy does not disclose owners; the client's own bookings are recognised by their time range.
   const own = (mine.data ?? []).filter((r) => r.status === 'ACTIVE' && r.charger.id === selectedId);
   const isMine = (range: TimeRange) => own.some((r) => sameRange(r, range));
@@ -307,7 +320,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
           {!params.edit && source && (
             <p className="alert alert-info">{source === 'window' ? t('reserve.prefilled') : t('reserve.shared')}</p>
           )}
-          {/* A day and a list of quarter hours instead of a free time field: only valid starts can be chosen. */}
+          {/* A day and a list of half hours instead of a free time field: only valid starts can be chosen. */}
           <fieldset className="start-fields">
             <legend>{t('reserve.start')}</legend>
             <label className="field">
@@ -327,7 +340,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
             <label className="field">
               <span>{t('reserve.startTime')}</span>
               <select value={startTime} onChange={(e) => changeStart(startDate, e.target.value)}>
-                {QUARTER_HOURS.map((time) => (
+                {startTimes.map((time) => (
                   <option key={time} value={time} disabled={`${startDate}T${time}` < earliestStart}>
                     {time}
                   </option>

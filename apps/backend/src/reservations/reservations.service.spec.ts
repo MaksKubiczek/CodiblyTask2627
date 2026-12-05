@@ -122,7 +122,7 @@ describe('ReservationsService', () => {
 
     it.each([
       ['in the past', { startsAt: '2026-12-04T08:00:00Z' }, 'START_IN_PAST'],
-      ['not on a quarter hour', { startsAt: '2026-12-05T10:10:00Z' }, 'START_NOT_ALIGNED'],
+      ['not on a half hour', { startsAt: '2026-12-05T10:15:00Z' }, 'START_NOT_ALIGNED'],
       ['too far ahead', { startsAt: '2027-01-10T10:00:00Z' }, 'TOO_FAR_AHEAD'],
     ])('rejects a start %s with 422 without touching the database', async (_, change, code) => {
       const { service, prisma } = setup();
@@ -399,7 +399,7 @@ describe('ReservationsService', () => {
     it('checks the booking rules for the new time', async () => {
       const { service, reservation } = setup();
       reservation.findFirst.mockResolvedValue(row());
-      expect(await errorOf(service.reschedule(OWNER, row().id, { startsAt: '2026-12-05T10:05:00Z', hours: 2 }))).toMatchObject({
+      expect(await errorOf(service.reschedule(OWNER, row().id, { startsAt: '2026-12-05T10:45:00Z', hours: 2 }))).toMatchObject({
         status: 422,
         code: 'START_NOT_ALIGNED',
       });
