@@ -158,14 +158,21 @@ export class ReservationsService {
       return this.toDto(reservation, now);
     }
 
-    // Conditional update guards against a concurrent cancel of the same reservation.
-    await this.prisma.reservation.updateMany({
-      where: { id, ownerId, status: 'ACTIVE' },
+    // Conditional update: the row is changed only if it is still active and has not ended in the meantime,
+    // so of two concurrent cancels exactly one does the work (and sends the notification).
+    const { count } = await this.prisma.reservation.updateMany({
+      where: { id, ownerId, status: 'ACTIVE', endsAt: { gt: now } },
       data: { status: 'CANCELLED', cancelledAt: now },
     });
-    const cancelled = await this.prisma.reservation.findUniqueOrThrow({ where: { id }, include: withCharger });
-    this.notify('CANCELLED', cancelled);
-    return this.toDto(cancelled, now);
+    const current = await this.prisma.reservation.findUniqueOrThrow({ where: { id }, include: withCharger });
+    if (count === 0) {
+      // Another request changed it first: cancelled already (idempotent answer) or ended meanwhile.
+      const lateViolation = checkCancellation(current, now);
+      if (lateViolation) throw apiError(HttpStatus.CONFLICT, lateViolation.code, lateViolation.message);
+      return this.toDto(current, now);
+    }
+    this.notify('CANCELLED', current);
+    return this.toDto(current, now);
   }
 
   /**

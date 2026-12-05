@@ -490,9 +490,17 @@ the user gets instant feedback; the backend stays the source of truth.
 - **Times must include a time zone** (`Z` or `+01:00`). A bare `2026-12-04T10:00` is ambiguous and is rejected.
 - **Extra rules of my own**, documented in the API: starts on a quarter hour (a readable calendar, and the cleanest
   window always starts on a half hour, so it can be booked directly) and at most 30 days ahead.
+- **Open question: 15- or 30-minute starts.** The forecast comes in 30-minute intervals, and the clean share of a
+  reservation is only exact when it starts on an interval boundary. A start at 11:45 covers half of the 11:30–12:00
+  interval, so its share would need weights, and even weights assume the mix is constant within the interval, which
+  it is not. Today the app never shows a clean share for an arbitrary reservation, so nothing is wrong yet, but any
+  "how green is my booking" feature would be approximate. Restricting starts to :00 and :30 would match the data and
+  the charging window (it already starts on a half hour) at the cost of some flexibility; to be decided.
 - **Cancelling is a soft delete** (`status = CANCELLED`, `cancelledAt`): the user keeps a history, and the exclusion
   constraint ignores cancelled rows, so the slot is free again. Cancelling is idempotent, allowed for upcoming and
-  ongoing reservations (frees the charger early) and refused for finished ones.
+  ongoing reservations (frees the charger early) and refused for finished ones. The write is conditional (still
+  active and not ended), so of two concurrent cancels only one sends the notification, and a reservation that ended
+  between reading and writing is not cancelled.
 - **Another client's reservation answers 404**, not 403, so reservation ids cannot be probed.
 - **Occupancy endpoint** exposes only the reserved times of a charger (no owners), which is what the calendar and the
   "is this slot free?" check in the UI need.
@@ -535,6 +543,8 @@ database).
 | Domain calculations (most tests) | The core value of the app; easy to get subtly wrong | window crossing midnight, gaps in data, ties, 1 h and 6 h windows, partial days, DST days with 46/50 slots, fuels missing from a slot |
 | Energy service | Behaviour when the outside world misbehaves | cache TTL, one request for concurrent callers, stale fallback, 503 without data, no stale data after the UK day changes |
 | Reservation rules | Decide what a user may book or cancel | 1–6 h, past by one minute, exactly now, quarter-hour alignment, 30-day limit, derived state at boundaries, cancelling finished / cancelled reservations |
+| Reservation and charger services (mocked Prisma) | Every branch of the workflow, incl. database errors that are hard to provoke on purpose | lock taken before insert / move, out-of-service and vanished charger, exclusion violation → `SLOT_TAKEN` with conflicts (own reservation excluded on a change), FK → 404, unexpected errors not hidden, idempotent replay (also after the start passed), key reused for another charger / start / duration → 422, losing a concurrent duplicate returns the winner, unchanged change writes nothing, row changed between read and write → 409, concurrent cancels notify once, notification failure or hang never affects the booking, availability reasons, occupancy range limits |
+| Shared validators | Wrong dates must not get in, valid ones must | `+05:45` offsets, 29 February only in leap years, impossible days and hours, missing time zone, Postgres error shapes of the driver adapter |
 | HTTP layer | The contract clients rely on | `hours`, `startsAt`, `chargerId` validation (missing, wrong type, no time zone, impossible date, unknown fields), `X-Client-Id` required, precise error messages |
 | API response mapping | Upstream data may be malformed | malformed entries skipped, missing `data` rejected |
 | Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds**, **double click with one `Idempotency-Key` → one reservation (201 + replayed 200)**, key reused for another booking → 422, out-of-service charger → 409, availability, malformed JSON → `INVALID_JSON` with request id |
@@ -594,6 +604,10 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Service unit tests.** `ReservationsService` and `ChargersService` tested with a mocked Prisma, plus the shared
+  validators (backend line coverage 65% → 94%). Fixed on the way: two concurrent cancels sent two notifications, and
+  a reservation ending between reading and writing could still be cancelled. Noted the open 15 vs 30-minute question.
 
 - **Confirmations and edge cases.** Accessible confirmation dialog before booking, changing and cancelling, with the
   details of the operation; rules re-checked on confirm; no silent charger swap; unchanged edits cannot be saved;
