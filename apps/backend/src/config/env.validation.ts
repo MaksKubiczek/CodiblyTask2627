@@ -47,7 +47,8 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     errors.push('CARBON_INTENSITY_API_URL must be an http(s) URL');
   }
 
-  const rawAppUrl = config['APP_URL'] ?? corsOrigins[0] ?? 'http://localhost:5173';
+  // Empty values (e.g. an optional variable left blank in the hosting dashboard) mean "not set".
+  const rawAppUrl = config['APP_URL'] || corsOrigins[0] || 'http://localhost:5173';
   if (typeof rawAppUrl !== 'string' || !/^https?:\/\//.test(rawAppUrl)) {
     errors.push('APP_URL must be an http(s) URL');
   }
@@ -69,6 +70,9 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     APP_URL: (rawAppUrl as string).replace(/\/+$/, ''),
     RESEND_API_KEY: (resendApiKey as string | undefined) || undefined,
     // Resend's shared test sender works without a verified domain (delivers only to the account owner).
-    MAIL_FROM: typeof config['MAIL_FROM'] === 'string' ? config['MAIL_FROM'] : 'Clean Charge <onboarding@resend.dev>',
+    MAIL_FROM:
+      typeof config['MAIL_FROM'] === 'string' && config['MAIL_FROM'].trim()
+        ? config['MAIL_FROM'].trim()
+        : 'Clean Charge <onboarding@resend.dev>',
   };
 }

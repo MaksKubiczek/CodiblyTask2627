@@ -18,7 +18,8 @@ describe('validateEnv', () => {
   it('configures email delivery', () => {
     const env = validateEnv({ DATABASE_URL: databaseUrl, CORS_ORIGINS: 'https://ev.example/', RESEND_API_KEY: 're_123' });
     expect(env).toMatchObject({ APP_URL: 'https://ev.example', RESEND_API_KEY: 're_123' });
-    expect(validateEnv({ DATABASE_URL: databaseUrl, RESEND_API_KEY: '' }).RESEND_API_KEY).toBeUndefined();
+    const blank = validateEnv({ DATABASE_URL: databaseUrl, RESEND_API_KEY: '', MAIL_FROM: ' ', APP_URL: '' });
+    expect(blank).toMatchObject({ RESEND_API_KEY: undefined, MAIL_FROM: 'Clean Charge <onboarding@resend.dev>', APP_URL: 'http://localhost:5173' });
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, RESEND_API_KEY: 'sk_live' })).toThrow('RESEND_API_KEY');
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, APP_URL: 'ev.example' })).toThrow('APP_URL');
   });
