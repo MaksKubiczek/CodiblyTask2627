@@ -13,12 +13,16 @@ import type { EnvironmentVariables } from './config/env.validation.js';
  *   1. requestIdMiddleware  - every request gets an id (X-Request-Id)
  *   2. accessLogMiddleware  - one log line per request
  *   3. CORS
- *   4. guards / pipes (global ValidationPipe, see AppModule) / controller
+ *   4. guards (RateLimitGuard: 429 over the limit) / pipes (global ValidationPipe, see AppModule) / controller
  *   5. AllExceptionsFilter  - every error in one format, with the request id (see AppModule)
- * Cross-cutting concerns added later (rate limiting, auth) belong to this pipeline, not to controllers.
+ * Cross-cutting concerns added later (e.g. auth) belong to this pipeline, not to controllers.
  */
 export function configureApp(app: INestApplication): void {
   const config = app.get<ConfigService<EnvironmentVariables, true>>(ConfigService);
+  // The hosting proxy appends the client address to X-Forwarded-For; trusting exactly its hops makes
+  // request.ip the client (for the rate limit) without letting a client pick its own address.
+  const hops = config.get('TRUST_PROXY_HOPS', { infer: true });
+  if (hops > 0) (app.getHttpAdapter().getInstance() as { set(setting: string, value: unknown): void }).set('trust proxy', hops);
   app.use(requestIdMiddleware, accessLogMiddleware);
   app.setGlobalPrefix('api', { exclude: ['health'] });
   app.enableCors({

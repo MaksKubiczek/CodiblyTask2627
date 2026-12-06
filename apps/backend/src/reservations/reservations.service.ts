@@ -1,6 +1,8 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { apiError } from '../common/api-error.js';
 import { CLOCK, type Clock } from '../common/clock.js';
+import type { EnvironmentVariables } from '../config/env.validation.js';
 import {
   PG_EXCLUSION_VIOLATION,
   PG_FOREIGN_KEY_VIOLATION,
@@ -38,6 +40,7 @@ export class ReservationsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly config: ConfigService<EnvironmentVariables, true>,
   ) {}
 
   /**
@@ -69,6 +72,18 @@ export class ReservationsService {
     try {
       const reservation = await this.prisma.$transaction(async (tx) => {
         await lockBookableCharger(tx, dto.chargerId);
+        // One booking of a client at a time (advisory lock on its id), so parallel requests cannot pass the limit together.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${ownerId}))`;
+        const limit = this.config.get('MAX_ACTIVE_RESERVATIONS', { infer: true });
+        const active = await tx.reservation.count({ where: { ownerId, status: 'ACTIVE', endsAt: { gt: now } } });
+        if (active >= limit) {
+          throw apiError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'TOO_MANY_RESERVATIONS',
+            `You can hold at most ${limit} active reservations. Cancel one or wait until one is over.`,
+            { limit },
+          );
+        }
         return tx.reservation.create({
           data: {
             chargerId: dto.chargerId,

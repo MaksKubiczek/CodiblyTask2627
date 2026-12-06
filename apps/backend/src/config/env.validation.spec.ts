@@ -13,6 +13,10 @@ describe('validateEnv', () => {
       BREVO_API_KEY: undefined,
       RESEND_API_KEY: undefined,
       MAIL_FROM: 'Clean Charge <onboarding@resend.dev>',
+      TRUST_PROXY_HOPS: 0,
+      RATE_LIMIT_WRITES_PER_MINUTE: 20,
+      RATE_LIMIT_READS_PER_MINUTE: 300,
+      MAX_ACTIVE_RESERVATIONS: 5,
     });
   });
 
@@ -31,6 +35,14 @@ describe('validateEnv', () => {
     expect(validateEnv({ DATABASE_URL: databaseUrl, BREVO_API_KEY: '' }).BREVO_API_KEY).toBeUndefined();
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, BREVO_API_KEY: 'xkeysib-123' })).toThrow('MAIL_FROM');
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, BREVO_API_KEY: 're_123', MAIL_FROM: 'a@b.io' })).toThrow('BREVO_API_KEY');
+  });
+
+  it('reads the proxy hops and the rate limits', () => {
+    const env = validateEnv({ DATABASE_URL: databaseUrl, TRUST_PROXY_HOPS: '1', RATE_LIMIT_WRITES_PER_MINUTE: '5', RATE_LIMIT_READS_PER_MINUTE: '' });
+    expect(env).toMatchObject({ TRUST_PROXY_HOPS: 1, RATE_LIMIT_WRITES_PER_MINUTE: 5, RATE_LIMIT_READS_PER_MINUTE: 300 });
+    expect(() => validateEnv({ DATABASE_URL: databaseUrl, TRUST_PROXY_HOPS: '-1' })).toThrow('TRUST_PROXY_HOPS');
+    expect(() => validateEnv({ DATABASE_URL: databaseUrl, RATE_LIMIT_WRITES_PER_MINUTE: '0' })).toThrow('RATE_LIMIT_WRITES_PER_MINUTE');
+    expect(validateEnv({ DATABASE_URL: databaseUrl, MAX_ACTIVE_RESERVATIONS: '50' }).MAX_ACTIVE_RESERVATIONS).toBe(50);
   });
 
   it('parses a comma-separated CORS origin list', () => {

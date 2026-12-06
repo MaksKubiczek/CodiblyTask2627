@@ -197,6 +197,8 @@ export const en = {
   'errors.CHARGER_REQUIRED': 'Choose a charging point.',
   'errors.INVALID_EMAIL': 'Enter a valid email address, e.g. name@example.com.',
   'errors.RESERVATION_NOT_EDITABLE': 'Only upcoming reservations can be changed.',
+  'errors.RATE_LIMITED': 'Too many requests in a short time. Try again in {retryAfterSeconds} s.',
+  'errors.TOO_MANY_RESERVATIONS': 'You can hold at most {limit} active reservations. Cancel one in My reservations or wait until one is over.',
 };
 
 export type MessageKey = keyof typeof en;
@@ -399,6 +401,8 @@ export const pl: Record<MessageKey, string> = {
   'errors.CHARGER_REQUIRED': 'Wybierz stanowisko.',
   'errors.INVALID_EMAIL': 'Podaj poprawny adres e-mail, np. imie@example.com.',
   'errors.RESERVATION_NOT_EDITABLE': 'Zmienić można tylko nadchodzące rezerwacje.',
+  'errors.RATE_LIMITED': 'Za dużo zapytań w krótkim czasie. Spróbuj ponownie za {retryAfterSeconds} s.',
+  'errors.TOO_MANY_RESERVATIONS': 'Możesz mieć najwyżej {limit} aktywnych rezerwacji. Anuluj którąś w Moich rezerwacjach albo poczekaj, aż się zakończy.',
 };
 
 export const dictionaries = { en, pl } as const;

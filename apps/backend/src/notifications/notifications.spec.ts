@@ -1,7 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import type { EnvironmentVariables } from '../config/env.validation.js';
 import { emailContent, escapeHtml, type ReservationNotice, reservationIcs, smsContent } from './notification-content.js';
-import { NotificationsService } from './notifications.service.js';
+import { EMAILS_PER_DAY, EMAILS_PER_RECIPIENT_PER_DAY, NotificationsService } from './notifications.service.js';
 import { BrevoEmailSender, type EmailSender, maskEmail, maskPhone, parseSender, ResendEmailSender, type SmsSender } from './senders.js';
 
 const now = new Date('2026-12-04T09:00:00Z');
@@ -185,6 +185,22 @@ describe('NotificationsService', () => {
       }),
     );
     expect(sms.send).toHaveBeenCalledWith('+48600700800', expect.stringContaining('LDN-01-2'));
+  });
+
+  it('stops emailing one address after its daily limit, other addresses still get theirs', async () => {
+    const { email, service } = setup();
+    for (let i = 0; i < EMAILS_PER_RECIPIENT_PER_DAY; i++) await service.notify(notice('CREATED', { email: 'Victim@b.io', phone: null }));
+    await service.notify(notice('CANCELLED', { email: 'victim@b.io', phone: null }));
+    expect(email.send).toHaveBeenCalledTimes(EMAILS_PER_RECIPIENT_PER_DAY);
+    await service.notify(notice('CREATED', { email: 'other@b.io', phone: null }));
+    expect(email.send).toHaveBeenLastCalledWith(expect.objectContaining({ to: 'other@b.io' }));
+  });
+
+  it('stops emailing anyone after the daily total', async () => {
+    const { email, service } = setup();
+    for (let i = 0; i < EMAILS_PER_DAY; i++) await service.notify(notice('CREATED', { email: `user${i}@b.io`, phone: null }));
+    await service.notify(notice('CREATED', { email: 'late@b.io', phone: null }));
+    expect(email.send).toHaveBeenCalledTimes(EMAILS_PER_DAY);
   });
 
   it('never fails because of a delivery error', async () => {

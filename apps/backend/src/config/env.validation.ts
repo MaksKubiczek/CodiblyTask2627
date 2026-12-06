@@ -17,7 +17,32 @@ export interface EnvironmentVariables {
   RESEND_API_KEY: string | undefined;
   /** Sender of emails, e.g. "Clean Charge <bookings@example.com>": a sender verified in Brevo, or a domain verified in Resend. */
   MAIL_FROM: string;
+  /**
+   * Proxies in front of the API whose X-Forwarded-For entries are trusted, so the rate limit sees the client's
+   * address. 0 (default, local): the socket address. Too many would let a client spoof its address.
+   */
+  TRUST_PROXY_HOPS: number;
+  /** Bookings, changes and cancellations per client IP and minute (all clients together: six times as many). */
+  RATE_LIMIT_WRITES_PER_MINUTE: number;
+  /** Reads per client IP and minute. */
+  RATE_LIMIT_READS_PER_MINUTE: number;
+  /** Upcoming or ongoing reservations one client may hold at a time. */
+  MAX_ACTIVE_RESERVATIONS: number;
 }
+
+/** A whole number from an optional variable; blank means the default. */
+function wholeNumber(config: Record<string, unknown>, name: string, fallback: number, min: number, errors: string[]): number {
+  const raw = config[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) {
+    errors.push(`${name} must be a whole number of at least ${min}, got ${JSON.stringify(raw)}`);
+    return fallback;
+  }
+  return value;
+}
+
+import { DEFAULT_MAX_ACTIVE_RESERVATIONS } from '../reservations/domain/reservation-rules.js';
 
 const DEFAULT_CARBON_INTENSITY_API_URL = 'https://api.carbonintensity.org.uk';
 
@@ -60,6 +85,11 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     errors.push('RESEND_API_KEY must be a Resend API key (re_...)');
   }
 
+  const trustProxyHops = wholeNumber(config, 'TRUST_PROXY_HOPS', 0, 0, errors);
+  const writesPerMinute = wholeNumber(config, 'RATE_LIMIT_WRITES_PER_MINUTE', 20, 1, errors);
+  const readsPerMinute = wholeNumber(config, 'RATE_LIMIT_READS_PER_MINUTE', 300, 1, errors);
+  const maxActiveReservations = wholeNumber(config, 'MAX_ACTIVE_RESERVATIONS', DEFAULT_MAX_ACTIVE_RESERVATIONS, 1, errors);
+
   const brevoApiKey = config['BREVO_API_KEY'];
   if (brevoApiKey !== undefined && brevoApiKey !== '' && (typeof brevoApiKey !== 'string' || !brevoApiKey.startsWith('xkeysib-'))) {
     errors.push('BREVO_API_KEY must be a Brevo API key (xkeysib-...)');
@@ -84,5 +114,9 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     RESEND_API_KEY: (resendApiKey as string | undefined) || undefined,
     // Resend's shared test sender works without a verified domain (delivers only to the account owner).
     MAIL_FROM: mailFrom || 'Clean Charge <onboarding@resend.dev>',
+    TRUST_PROXY_HOPS: trustProxyHops,
+    RATE_LIMIT_WRITES_PER_MINUTE: writesPerMinute,
+    RATE_LIMIT_READS_PER_MINUTE: readsPerMinute,
+    MAX_ACTIVE_RESERVATIONS: maxActiveReservations,
   };
 }

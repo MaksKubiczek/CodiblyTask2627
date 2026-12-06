@@ -16,6 +16,12 @@ export const MAX_RESERVATION_HOURS = 6;
 export const START_GRANULARITY_MINUTES = 30;
 /** How far ahead a reservation can be made. */
 export const MAX_DAYS_AHEAD = 30;
+/**
+ * Default number of reservations one client may hold at a time (upcoming or ongoing; MAX_ACTIVE_RESERVATIONS
+ * overrides it). Without accounts a client is only an id it sends itself, so this mostly stops a careless or
+ * scripted client from blocking many points at once; the rate limit per IP address does the rest.
+ */
+export const DEFAULT_MAX_ACTIVE_RESERVATIONS = 5;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;

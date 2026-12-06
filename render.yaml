@@ -49,3 +49,7 @@ services:
       # Sender: the address verified in Brevo (required with BREVO_API_KEY) or on a domain verified in Resend.
       - key: MAIL_FROM
         sync: false
+      # Render's proxy appends the client address to X-Forwarded-For: trust exactly that one entry, so the
+      # rate limit counts per client (a higher number would let clients fake their address).
+      - key: TRUST_PROXY_HOPS
+        value: "1"

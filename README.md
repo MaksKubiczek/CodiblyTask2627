@@ -117,6 +117,10 @@ In development Vite proxies `/api` to `http://localhost:3000`, so the frontend n
 | `BREVO_API_KEY` | no | [Brevo](https://www.brevo.com) API key (`xkeysib-…`). Sends to any address once the `MAIL_FROM` sender is verified in Brevo (no own domain needed); used before Resend. |
 | `RESEND_API_KEY` | no | [Resend](https://resend.com) API key (`re_…`). Without a verified domain it delivers only to the Resend account's own address. Without either key, emails are only written to the log. |
 | `MAIL_FROM` | with Brevo | Email sender, e.g. `Clean Charge <you@gmail.com>`: the sender verified in Brevo (required with `BREVO_API_KEY`). Default `Clean Charge <onboarding@resend.dev>` (Resend's test sender). |
+| `TRUST_PROXY_HOPS` | no | Proxies in front of the API whose `X-Forwarded-For` entries are trusted, so the rate limit sees the client's address. Default `0` (local); `1` on Render. More than there really are would let a client choose its own address. |
+| `RATE_LIMIT_WRITES_PER_MINUTE` | no | Bookings, changes and cancellations per client IP and minute, default `20` (all clients together: six times as many). |
+| `RATE_LIMIT_READS_PER_MINUTE` | no | Reads per client IP and minute, default `300`. |
+| `MAX_ACTIVE_RESERVATIONS` | no | Upcoming or ongoing reservations one client may hold, default `5`. |
 
 Configuration is validated at startup; a misconfigured deploy fails fast with a readable message.
 
@@ -154,7 +158,8 @@ the secrets:
 - `DIRECT_URL`: Neon **direct** connection string (same host without `-pooler`), used by migrations;
 - `CORS_ORIGINS`: the frontend URL, e.g. `https://codibly-task-2627.vercel.app`;
 - optional `BREVO_API_KEY` and `MAIL_FROM` (a sender verified in Brevo) to send real email confirmations to any
-  address; `RESEND_API_KEY` works too, but without a verified domain only to the Resend account's own address.
+  address; `RESEND_API_KEY` works too, but without a verified domain only to the Resend account's own address;
+- `TRUST_PROXY_HOPS=1` (set by `render.yaml`), so the rate limit counts per client and not per Render proxy.
 
 The build installs dependencies, compiles the API, applies new migrations (`prisma migrate deploy`) and runs the
 idempotent seed; the service starts with `node apps/backend/dist/main.js` and Render checks `GET /health`. Pushes to
@@ -336,6 +341,8 @@ Every response has an `X-Request-Id` header (the client's own, if it sends a val
 | 422 | `DATE_OUT_OF_RANGE` | charging window `date` is not today, tomorrow or the day after |
 | 422 | `START_IN_PAST` / `START_NOT_ALIGNED` / `TOO_FAR_AHEAD` / `INVALID_DURATION` | reservation rule broken |
 | 422 | `INSUFFICIENT_FORECAST_DATA` | the forecast has no complete window of the requested length |
+| 422 | `TOO_MANY_RESERVATIONS` | the client already holds the maximum of active reservations; `details.limit` |
+| 429 | `RATE_LIMITED` | too many requests from this address (or from everyone) in a minute; `Retry-After` header and `details.retryAfterSeconds` |
 | 500 | `INTERNAL_ERROR` | unexpected error (details only in the server log, under the request id) |
 | 503 | `ENERGY_DATA_UNAVAILABLE` | the Carbon Intensity API is down and nothing is cached |
 
@@ -585,6 +592,29 @@ the user gets instant feedback; the backend stays the source of truth.
 - **Calendar-friendly.** Every email carries an `.ics` event with a stable UID, so a change updates and a cancellation
   (`METHOD:CANCEL`) removes the same event in the user's calendar; the event has a 30-minute reminder.
 
+### Abuse protection
+
+There are no user accounts (the task does not ask for them), so the client id is only a UUID the browser makes up,
+and anyone can type any email address. Without limits a script could block every charging point for 30 days or
+use the app to send emails to strangers from the sender's address. The limits, all in the app's own code (no
+extra library or service):
+
+- **Rate limit per IP address** (global guard, fixed one-minute windows): 20 bookings / changes / cancellations and
+  300 reads per minute, `429 RATE_LIMITED` with `Retry-After` over it; the health check is exempt. A cap on changes
+  from all addresses together (six times the per-address limit) holds even if someone rotates addresses.
+- **Client address behind the proxy.** Render appends the client address to `X-Forwarded-For` instead of replacing
+  the header, so `trust proxy: true` would let a client send its own fake address. Express trusts exactly
+  `TRUST_PROXY_HOPS` entries from the right instead.
+- **At most 5 active reservations per client** (`422 TOO_MANY_RESERVATIONS`). Checked in the booking transaction
+  under a PostgreSQL advisory lock on the client id, so parallel requests of one client cannot pass it together.
+- **Email caps:** at most 10 emails per recipient address and 250 in total per day (the free Brevo plan allows
+  300). Over a cap the booking still succeeds and the email is only logged, so the app cannot flood someone's inbox
+  or use up the sender's quota.
+- **Limitations, on purpose.** Counters live in memory: enough for the single instance on Render, reset by a
+  restart (which only loosens them); several instances would need a shared store such as Redis. A determined
+  attacker with many addresses is slowed down, not stopped: real protection would need user accounts or a CAPTCHA,
+  both beyond the task.
+
 ## Testing
 
 Run with `npm test` (backend and frontend unit/component tests) and `npm run test:e2e -w @codibly/backend` (needs a
@@ -606,6 +636,7 @@ database).
 | Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds**, **double click with one `Idempotency-Key` → one reservation (201 + replayed 200)**, key reused for another booking → 422, out-of-service charger → 409, availability, malformed JSON → `INVALID_JSON` with request id |
 | HTTP pipeline | Consistency of every error, also those the app does not raise itself | request id generated / echoed / unsafe one replaced, API errors kept, crash → generic 500 without leaking the message, unknown route → `NOT_FOUND`, malformed JSON → `INVALID_JSON` |
 | e2e | The app boots and talks to the real database | `GET /health` |
+| Abuse protection | Without limits one script could block every point or send emails to strangers | limit per key and window, wait time, new window, per-IP and global change limits, reads counted apart, health check exempt, active reservation limit checked under an advisory lock before inserting, email caps per recipient (case-insensitive) and per day, limit settings validated |
 | Notifications | Wrong text or a broken calendar file reaches the user's inbox | email text in UK time, HTML escaping, `.ics` with UID, reminder and `METHOD:CANCEL`, SMS length, masked logs, Resend request (auth, base64 attachment) and error, nothing sent without a contact, a failing channel does not fail the others |
 | Contact and change (HTTP + e2e) | Bad data must not get in; a change must not lose a booking | email/phone normalised and rejected with precise messages, contact not accepted on a change, change to an overlapping-own slot, to another charger, onto a taken slot (stays unchanged), out-of-service charger, someone else's, cancelled → `RESERVATION_NOT_EDITABLE` |
 | Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping, reminder and only active bookings, client-side booking rules, URL parameters (round trip, invalid values dropped), contact checks and normalisation, great-circle distances and the map projection |
@@ -660,6 +691,11 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Abuse protection.** Rate limit per IP address and for all clients together (`429 RATE_LIMITED`), at most 5
+  active reservations per client (`422 TOO_MANY_RESERVATIONS`), at most 10 emails per address and 250 in total per
+  day; the client address is read safely behind Render's proxy (`TRUST_PROXY_HOPS`). The frontend shows both new
+  errors in Polish and English.
 
 - **Emails in the booking language.** A reservation stores the app language it was booked in (`language`, `en` /
   `pl`, migration with a `CHECK`; older reservations stay English); all its emails and the calendar event use it.

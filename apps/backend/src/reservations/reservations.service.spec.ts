@@ -1,4 +1,6 @@
 import type { HttpException } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
+import type { EnvironmentVariables } from '../config/env.validation.js';
 import type { NotificationsService } from '../notifications/notifications.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { ReservationsService } from './reservations.service.js';
@@ -67,7 +69,7 @@ const pgError = (sqlState: string) =>
   });
 const prismaUniqueError = () => Object.assign(new Error('unique'), { code: 'P2002' });
 
-function setup({ chargerStatus = 'AVAILABLE' as string | null } = {}) {
+function setup({ chargerStatus = 'AVAILABLE' as string | null, maxActive = 5 } = {}) {
   const reservation = {
     findUnique: vi.fn<(args: unknown) => Promise<Row | null>>().mockResolvedValue(null),
     findFirst: vi.fn<(args: unknown) => Promise<Row | null>>().mockResolvedValue(null),
@@ -75,9 +77,11 @@ function setup({ chargerStatus = 'AVAILABLE' as string | null } = {}) {
     findUniqueOrThrow: vi.fn<(args: unknown) => Promise<Row>>(),
     create: vi.fn<(args: { data: Record<string, unknown> }) => Promise<Row>>(async ({ data }) => row(data)),
     updateMany: vi.fn<(args: unknown) => Promise<{ count: number }>>().mockResolvedValue({ count: 1 }),
+    count: vi.fn<(args: unknown) => Promise<number>>().mockResolvedValue(0),
   };
   const queryRaw = vi.fn().mockResolvedValue(chargerStatus === null ? [] : [{ status: chargerStatus }]);
-  const tx = { reservation, $queryRaw: queryRaw };
+  const executeRaw = vi.fn().mockResolvedValue(1);
+  const tx = { reservation, $queryRaw: queryRaw, $executeRaw: executeRaw };
   const prisma = {
     reservation,
     $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
@@ -87,8 +91,9 @@ function setup({ chargerStatus = 'AVAILABLE' as string | null } = {}) {
     prisma as unknown as PrismaService,
     notifications as unknown as NotificationsService,
     { now: () => NOW },
+    { get: () => maxActive } as unknown as ConfigService<EnvironmentVariables, true>,
   );
-  return { service, prisma, reservation, queryRaw, notifications };
+  return { service, prisma, reservation, queryRaw, executeRaw, notifications };
 }
 
 const valid = { chargerId: charger.id, startsAt: '2026-12-05T10:00:00Z', hours: 2 };
@@ -109,6 +114,23 @@ async function errorOf(call: Promise<unknown>) {
 
 describe('ReservationsService', () => {
   describe('create', () => {
+    it('refuses a booking over the limit of active reservations of the client, before inserting', async () => {
+      const { service, reservation, executeRaw } = setup({ maxActive: 5 });
+      reservation.count.mockResolvedValue(5);
+      const error = await errorOf(service.create(OWNER, valid));
+      expect(error).toMatchObject({ statusCode: 422, code: 'TOO_MANY_RESERVATIONS', details: { limit: 5 } });
+      expect(String((executeRaw.mock.calls[0][0] as TemplateStringsArray).join('?'))).toContain('pg_advisory_xact_lock');
+      expect(reservation.count).toHaveBeenCalledWith({ where: { ownerId: OWNER, status: 'ACTIVE', endsAt: { gt: NOW } } });
+      expect(reservation.create).not.toHaveBeenCalled();
+    });
+
+    it('books while the client is under the limit', async () => {
+      const { service, reservation } = setup({ maxActive: 5 });
+      reservation.count.mockResolvedValue(4);
+      await service.create(OWNER, valid);
+      expect(reservation.create).toHaveBeenCalledTimes(1);
+    });
+
     it('inserts the reservation under a lock of the charger and derives the end from the hours', async () => {
       const { service, reservation, queryRaw } = setup();
       const result = await service.create(OWNER, { ...valid, contactEmail: 'a@b.io' }, KEY);
