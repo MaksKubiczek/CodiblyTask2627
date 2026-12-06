@@ -152,6 +152,8 @@ export interface CreateReservationRequest {
   contactEmail?: string;
   /** International format, e.g. +447700900123. */
   contactPhone?: string;
+  /** Language of the emails about this reservation: the app's language at booking time. */
+  language?: 'en' | 'pl';
 }
 
 /** A new time (and optionally another charger) for an upcoming reservation. */

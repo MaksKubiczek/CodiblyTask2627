@@ -111,10 +111,16 @@ describe('ReservationsController (HTTP)', () => {
       ['a phone without a country code', { contactPhone: '600 700 800' }, 'contactPhone must be an international phone number'],
       ['a phone with letters', { contactPhone: '+48 600 CALL ME' }, 'contactPhone must be an international phone number'],
       ['a too short phone', { contactPhone: '+48 600' }, 'contactPhone must be an international phone number'],
+      ['an unsupported email language', { language: 'de' }, 'language must be one of: en, pl'],
     ])('rejects %s with 400', async (_, extra, message) => {
       const response = await post({ ...valid, ...extra }).expect(400);
       expect(response.body.message).toContain(message);
     });
+  });
+
+  it('accepts the language of the app for the emails', async () => {
+    await post({ ...valid, language: 'pl' }).expect(201);
+    expect(service.create.mock.lastCall?.[1]).toMatchObject({ language: 'pl' });
   });
 
   describe('PATCH /reservations/:id', () => {

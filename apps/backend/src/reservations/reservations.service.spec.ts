@@ -53,6 +53,7 @@ function row(overrides: Partial<Record<string, unknown>> = {}) {
     idempotencyKey: null as string | null,
     contactEmail: null as string | null,
     contactPhone: null as string | null,
+    language: 'en',
     charger,
     ...overrides,
   };
@@ -123,6 +124,7 @@ describe('ReservationsService', () => {
             idempotencyKey: KEY,
             contactEmail: 'a@b.io',
             contactPhone: null,
+            language: 'en',
           }),
         }),
       );
@@ -304,8 +306,8 @@ describe('ReservationsService', () => {
   describe('cancel', () => {
     it('cancels with a conditional update and notifies once', async () => {
       const { service, reservation, notifications } = setup();
-      reservation.findFirst.mockResolvedValue(row({ contactEmail: 'a@b.io' }));
-      reservation.findUniqueOrThrow.mockResolvedValue(row({ status: 'CANCELLED', cancelledAt: NOW, contactEmail: 'a@b.io' }));
+      reservation.findFirst.mockResolvedValue(row({ contactEmail: 'a@b.io', language: 'pl' }));
+      reservation.findUniqueOrThrow.mockResolvedValue(row({ status: 'CANCELLED', cancelledAt: NOW, contactEmail: 'a@b.io', language: 'pl' }));
 
       const result = await service.cancel(OWNER, row().id);
 
@@ -315,7 +317,8 @@ describe('ReservationsService', () => {
       });
       expect(result).toMatchObject({ status: 'CANCELLED', state: 'CANCELLED' });
       expect(notifications.notify).toHaveBeenCalledTimes(1);
-      expect(notifications.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: 'CANCELLED' }));
+      // In the language the reservation was booked in, whatever the app shows now.
+      expect(notifications.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: 'CANCELLED', language: 'pl' }));
     });
 
     it('answers 404 for an unknown reservation or one of another client', async () => {
@@ -479,17 +482,25 @@ describe('ReservationsService', () => {
       await expect(service.create(OWNER, { ...valid, contactEmail: 'a@b.io' })).resolves.toBeDefined();
     });
 
-    it('carry the reservation and the contact', async () => {
+    it('carry the reservation, the contact and the booking language', async () => {
       const { service, notifications } = setup();
       await service.create(OWNER, { ...valid, contactEmail: 'a@b.io', contactPhone: '+48600700800' });
       expect(notifications.notify).toHaveBeenCalledWith({
         kind: 'CREATED',
+        language: 'en',
         reservation: expect.objectContaining({
           // The point and its station, so the email says where exactly to plug in.
-          charger: { code: 'LDN-01-2', name: "King's Cross, point 2", address: 'York Way', city: 'London' },
+          charger: { code: 'LDN-01-2', stationName: "King's Cross", number: 2, address: 'York Way', city: 'London' },
         }),
         contact: { email: 'a@b.io', phone: '+48600700800' },
       });
+    });
+
+    it('remember the language of the booking for its later emails', async () => {
+      const { service, reservation, notifications } = setup();
+      await service.create(OWNER, { ...valid, contactEmail: 'a@b.io', language: 'pl' });
+      expect(reservation.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ language: 'pl' }) }));
+      expect(notifications.notify).toHaveBeenCalledWith(expect.objectContaining({ kind: 'CREATED', language: 'pl' }));
     });
   });
 });

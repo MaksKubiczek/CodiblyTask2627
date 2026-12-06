@@ -90,6 +90,8 @@ model Reservation {
   /// Optional contact for booking confirmations (email) and, later, SMS reminders (E.164 phone).
   contactEmail   String?           @map("contact_email") @db.VarChar(254)
   contactPhone   String?           @map("contact_phone") @db.VarChar(16)
+  /// Language of the app when the reservation was made ("en" or "pl", CHECK in SQL); its emails use it.
+  language       String            @default("en") @db.VarChar(2)
 
   charger Charger @relation(fields: [chargerId], references: [id], onDelete: Restrict)
 

@@ -1,5 +1,6 @@
-import { IsDefined, IsInt, IsUUID, Max, Min } from 'class-validator';
+import { IsDefined, IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 import { IsIsoDateTime } from '../../common/iso-date-time.js';
+import { NOTICE_LANGUAGES, type NoticeLanguage } from '../../notifications/notification-content.js';
 import { ContactEmail, ContactPhone } from './contact.js';
 import { MAX_RESERVATION_HOURS, MIN_RESERVATION_HOURS } from '../domain/reservation-rules.js';
 
@@ -28,4 +29,9 @@ export class CreateReservationDto {
   /** Optional: for SMS notifications (international format). */
   @ContactPhone()
   contactPhone?: string;
+
+  /** Optional: language of the emails about this reservation (the app's language); English by default. */
+  @IsOptional()
+  @IsIn(NOTICE_LANGUAGES, { message: `language must be one of: ${NOTICE_LANGUAGES.join(', ')}` })
+  language?: NoticeLanguage;
 }

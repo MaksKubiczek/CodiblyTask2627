@@ -282,7 +282,8 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
         setResult({ reservation, kind: 'rescheduled' });
       } else {
         const reservation = await api.createReservation(
-          { chargerId: selectedId, startsAt, hours, ...contactFields(contact) },
+          // The emails about this reservation are written in the language it was booked in.
+          { chargerId: selectedId, startsAt, hours, ...contactFields(contact), language: i18n.locale },
           idempotencyKey.current,
         );
         setResult({ reservation, kind: 'booked' });

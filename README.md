@@ -263,7 +263,7 @@ once and stores, see [Design decisions](#database)).
 | Endpoint | Description |
 |---|---|
 | `GET /api/reservations` | The client's reservations (active and cancelled), soonest first |
-| `POST /api/reservations` | Create: `{ "chargerId": "uuid", "startsAt": "2026-12-04T10:00:00Z", "hours": 3 }` → `201`. Optional `contactEmail` and `contactPhone` (international format; spaces, dashes and a `00` prefix are normalised, e.g. `"+48 600 700 800"` → `"+48600700800"`). Optional **`Idempotency-Key`** header (see below). |
+| `POST /api/reservations` | Create: `{ "chargerId": "uuid", "startsAt": "2026-12-04T10:00:00Z", "hours": 3 }` → `201`. Optional `contactEmail` and `contactPhone` (international format; spaces, dashes and a `00` prefix are normalised, e.g. `"+48 600 700 800"` → `"+48600700800"`) and `language` (`"en"` or `"pl"`, default `"en"`): the language of the emails about this reservation, stored with it. Optional **`Idempotency-Key`** header (see below). |
 | `PATCH /api/reservations/{id}` | Change an **upcoming** reservation: `{ "startsAt": "…", "hours": 2, "chargerId"?: "uuid" }` → `200`. Atomic: if the new time is taken, the reservation stays as it was (`409 SLOT_TAKEN`). |
 | `DELETE /api/reservations/{id}` | Cancel (kept as `CANCELLED`); idempotent → `200` |
 
@@ -284,7 +284,10 @@ once and stores, see [Design decisions](#database)).
 
 **Notifications.** When a reservation with a contact is created, changed or cancelled, the user gets an email with
 the details and an `.ics` attachment (a 30-minute reminder; a change updates and a cancellation removes the same
-calendar event). An SMS text is prepared too, but only logged: no SMS provider is connected (see
+calendar event). Emails are written in the language the reservation was booked in (the app sends its current
+language, Polish or English), so a later change or cancellation keeps that language. Google Calendar ignores a
+cancellation inside an attachment, so the cancellation email also asks the user to delete the event from their
+calendar themselves. An SMS text is prepared too, but only logged: no SMS provider is connected (see
 [Design decisions](#notifications)). Delivery never delays or fails the request.
 
 `state` is derived from the status and the current time: `UPCOMING`, `ONGOING`, `COMPLETED` or `CANCELLED`.
@@ -657,6 +660,11 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Emails in the booking language.** A reservation stores the app language it was booked in (`language`, `en` /
+  `pl`, migration with a `CHECK`; older reservations stay English); all its emails and the calendar event use it.
+  The cancellation email asks to delete the event from Google Calendar (or another calendar), which does not remove
+  it on its own.
 
 - **Email to any address, calendar fix.** Email confirmations can go through Brevo (`BREVO_API_KEY` + a verified
   `MAIL_FROM`), which delivers to any recipient without an own domain; Resend stays as the alternative. The booking

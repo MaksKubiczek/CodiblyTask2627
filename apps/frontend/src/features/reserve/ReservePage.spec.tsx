@@ -90,7 +90,7 @@ describe('ReservePage', () => {
 
     // The station's only point is selected with it.
     expect(pointRadio(1)).toBeChecked();
-    expect(create).toHaveBeenCalledWith({ chargerId: 'c2', startsAt: draft.startsAt, hours: 2 }, expect.any(String));
+    expect(create).toHaveBeenCalledWith({ chargerId: 'c2', startsAt: draft.startsAt, hours: 2, language: 'en' }, expect.any(String));
     expect(await screen.findByText(/Booked Piccadilly · Point 1/)).toBeInTheDocument();
   });
 
@@ -187,6 +187,23 @@ describe('ReservePage', () => {
     expect(screen.getByText('Already booked:').nextElementSibling?.children).toHaveLength(1);
   });
 
+  it('books in the language of the app, so the emails use it too', async () => {
+    mockApi();
+    const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
+      id: 'r1',
+      charger: booked('c2', 1, 'Piccadilly'),
+      startsAt: draft.startsAt,
+      endsAt: draft.startsAt,
+    } as Reservation);
+    const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />, 'pl');
+
+    await user.click(await screen.findByRole('radio', { name: /MAN-01/ }));
+    await user.click(screen.getByRole('button', { name: 'Rezerwuj' }));
+    await user.click(await screen.findByRole('button', { name: 'Potwierdzam rezerwację' }));
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ chargerId: 'c2', language: 'pl' }), expect.any(String));
+  });
+
   it('rejects a start in the past without calling the API', async () => {
     mockApi();
     const create = vi.spyOn(api, 'createReservation');
@@ -248,7 +265,7 @@ describe('ReservePage', () => {
       await user.click(screen.getByRole('button', { name: 'Book' }));
       await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
-      expect(create).toHaveBeenCalledWith({ chargerId: 'c1', startsAt: draft.startsAt, hours: 2, contactEmail: 'maks@example.com' }, expect.any(String));
+      expect(create).toHaveBeenCalledWith({ chargerId: 'c1', startsAt: draft.startsAt, hours: 2, contactEmail: 'maks@example.com', language: 'en' }, expect.any(String));
       await screen.findByText(/Booked King's Cross · Point 1/);
       expect(JSON.parse(localStorage.getItem('codibly.contact')!)).toEqual({ email: 'maks@example.com' });
     });

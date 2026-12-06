@@ -5,24 +5,50 @@ import { NotificationsService } from './notifications.service.js';
 import { BrevoEmailSender, type EmailSender, maskEmail, maskPhone, parseSender, ResendEmailSender, type SmsSender } from './senders.js';
 
 const now = new Date('2026-12-04T09:00:00Z');
-const notice = (kind: ReservationNotice['kind'] = 'CREATED', contact: ReservationNotice['contact'] = { email: null, phone: null }) =>
+const notice = (
+  kind: ReservationNotice['kind'] = 'CREATED',
+  contact: ReservationNotice['contact'] = { email: null, phone: null },
+  language: ReservationNotice['language'] = 'en',
+) =>
   ({
     kind,
+    language,
     reservation: {
       id: 'b1d2c3e4-0000-4000-8000-000000000001',
       startsAt: new Date('2026-12-05T10:00:00Z'),
       endsAt: new Date('2026-12-05T12:00:00Z'),
-      charger: { code: 'LDN-01', name: 'King\'s Cross <Fast>', address: '1 Pancras Sq, N1', city: 'London' },
+      charger: { code: 'LDN-01-2', stationName: "King's Cross <Fast>", number: 2, address: '1 Pancras Sq, N1', city: 'London' },
     },
     contact,
   }) satisfies ReservationNotice;
 
 describe('notification content', () => {
-  it('writes an email with the time in UK time and a link to the app', () => {
+  it('writes an email with the point, the time in UK time and a link to the app', () => {
     const content = emailContent(notice(), 'https://ev.example', now);
-    expect(content.subject).toContain('Your charger is booked: LDN-01');
-    expect(content.text).toContain('Sat 5 Dec, 10:00 GMT – 12:00');
+    expect(content.subject).toContain('Your charging point is booked: LDN-01-2');
+    expect(content.text).toContain("Charging point: LDN-01-2 King's Cross <Fast>, point 2");
+    expect(content.text).toContain('Time (UK): Sat 5 Dec, 10:00 GMT – 12:00');
     expect(content.text).toContain('https://ev.example/#/reservations');
+    expect(content.text).not.toContain('Google Calendar');
+  });
+
+  it('writes the email in Polish for a booking made in Polish', () => {
+    const content = emailContent(notice('CREATED', { email: 'a@b.io', phone: null }, 'pl'), 'https://ev.example', now);
+    expect(content.subject).toMatch(/^Stanowisko ładowania zarezerwowane: LDN-01-2, sob\.?,? 5 gru/);
+    expect(content.text).toContain("Stanowisko: LDN-01-2 King's Cross <Fast>, stanowisko 2");
+    expect(content.text).toContain('Zarządzaj rezerwacjami: https://ev.example/#/reservations');
+    expect(content.html).toContain('<html lang="pl">');
+  });
+
+  it('asks to delete the event from Google Calendar after a cancellation, in the booking language', () => {
+    const en = emailContent(notice('CANCELLED'), 'https://ev.example', now);
+    expect(en.subject).toContain('Your booking has been cancelled');
+    expect(en.text).toContain('If you added this booking to Google Calendar or another calendar, delete the event there');
+    expect(en.html).toContain('delete the event there');
+    const pl = emailContent(notice('CANCELLED', { email: 'a@b.io', phone: null }, 'pl'), 'https://ev.example', now);
+    expect(pl.subject).toContain('Rezerwacja została anulowana');
+    expect(pl.text).toContain('Jeśli ta rezerwacja jest w Twoim Kalendarzu Google lub innym kalendarzu, usuń z niego to wydarzenie');
+    expect(emailContent(notice('RESCHEDULED'), 'https://ev.example', now).text).not.toContain('Google Calendar');
   });
 
   it('escapes user-visible values in the HTML part', () => {
@@ -39,8 +65,15 @@ describe('notification content', () => {
     expect(ics).toContain('DTEND:20261205T120000Z');
     expect(ics).toContain('UID:b1d2c3e4-0000-4000-8000-000000000001@codibly-ev-charging');
     expect(ics).toContain('TRIGGER:-PT30M');
+    expect(ics).toContain("SUMMARY:EV charging · LDN-01-2 King's Cross <Fast>\\, point 2");
     expect(ics).toContain('LOCATION:1 Pancras Sq\\, N1\\, London');
     expect(ics.split('\r\n').every((line) => !line.includes('\n'))).toBe(true);
+  });
+
+  it('names the calendar event and its reminder in the booking language', () => {
+    const ics = reservationIcs(notice('CREATED', { email: null, phone: null }, 'pl'), now);
+    expect(ics).toContain("SUMMARY:Ładowanie auta · LDN-01-2 King's Cross <Fast>\\, stanowisko 2");
+    expect(ics).toContain('DESCRIPTION:Ładowanie zaczyna się za 30 minut');
   });
 
   it('cancels the same event in the calendar when the booking is cancelled', () => {
@@ -52,8 +85,9 @@ describe('notification content', () => {
 
   it('keeps the SMS short', () => {
     const sms = smsContent(notice('RESCHEDULED'));
-    expect(sms).toBe('Clean Charge: booking has been changed – LDN-01, Sat 5 Dec, 10:00 GMT – 12:00');
+    expect(sms).toBe('Clean Charge: booking changed – LDN-01-2, Sat 5 Dec, 10:00 GMT – 12:00');
     expect(sms.length).toBeLessThanOrEqual(160);
+    expect(smsContent(notice('CANCELLED', { email: null, phone: null }, 'pl'))).toMatch(/^Clean Charge: rezerwacja anulowana – LDN-01-2, /);
   });
 });
 
@@ -150,7 +184,7 @@ describe('NotificationsService', () => {
         attachments: [expect.objectContaining({ filename: 'ev-charging.ics', contentType: 'text/calendar' })],
       }),
     );
-    expect(sms.send).toHaveBeenCalledWith('+48600700800', expect.stringContaining('LDN-01'));
+    expect(sms.send).toHaveBeenCalledWith('+48600700800', expect.stringContaining('LDN-01-2'));
   });
 
   it('never fails because of a delivery error', async () => {

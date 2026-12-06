@@ -8,7 +8,7 @@ import {
   postgresErrorCode,
 } from '../common/postgres-errors.js';
 import type { Charger, ChargerStatus, Prisma, Reservation, Station } from '../generated/prisma/client.js';
-import type { NoticeKind } from '../notifications/notification-content.js';
+import type { NoticeKind, NoticeLanguage } from '../notifications/notification-content.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -78,6 +78,7 @@ export class ReservationsService {
             idempotencyKey,
             contactEmail: dto.contactEmail ?? null,
             contactPhone: dto.contactPhone ?? null,
+            language: dto.language ?? 'en',
           },
           include: withCharger,
         });
@@ -240,13 +241,16 @@ export class ReservationsService {
     if (!reservation.contactEmail && !reservation.contactPhone) return;
     void this.notifications.notify({
       kind,
+      // Rows only ever hold a language the API accepted (CHECK constraint).
+      language: reservation.language as NoticeLanguage,
       reservation: {
         id: reservation.id,
         startsAt: reservation.startsAt,
         endsAt: reservation.endsAt,
         charger: {
           code: reservation.charger.code,
-          name: `${reservation.charger.station.name}, point ${reservation.charger.number}`,
+          stationName: reservation.charger.station.name,
+          number: reservation.charger.number,
           address: reservation.charger.station.address,
           city: reservation.charger.station.city,
         },
