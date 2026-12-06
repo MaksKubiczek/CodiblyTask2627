@@ -7,10 +7,11 @@ function csvField(value: string | number | null): string {
 }
 
 export function reservationsToCsv(reservations: Reservation[]): string {
-  const header = ['id', 'charger_code', 'charger_name', 'city', 'starts_at', 'ends_at', 'hours', 'status', 'state'];
+  const header = ['id', 'charger_code', 'point_number', 'station_name', 'city', 'starts_at', 'ends_at', 'hours', 'status', 'state'];
   const rows = reservations.map((r) => [
     r.id,
     r.charger.code,
+    r.charger.number,
     r.charger.name,
     r.charger.city,
     r.startsAt,
@@ -41,7 +42,7 @@ export function reservationsToIcs(reservations: Reservation[], now: Date = new D
       `DTSTAMP:${icsDate(now.toISOString())}`,
       `DTSTART:${icsDate(r.startsAt)}`,
       `DTEND:${icsDate(r.endsAt)}`,
-      `SUMMARY:${icsText(`EV charging · ${r.charger.code} ${r.charger.name}`)}`,
+      `SUMMARY:${icsText(`EV charging · ${r.charger.name}, point ${r.charger.number}`)}`,
       `LOCATION:${icsText(`${r.charger.name}, ${r.charger.city}`)}`,
       // A reminder 30 minutes before, so the slot is not missed.
       'BEGIN:VALARM',

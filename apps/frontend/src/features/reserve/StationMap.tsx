@@ -1,9 +1,20 @@
-import type { Charger } from '../../api/types';
+import type { ChargerStatus } from '../../api/types';
 import { useI18n } from '../../i18n/i18n';
 import { GREAT_BRITAIN, inBounds, IRELAND, projection, type Bounds, type LatLon } from '../../lib/geo';
 
+/** A station as the map shows it: where it is and whether any of its points can be booked. */
+export interface MapStation {
+  id: string;
+  code: string;
+  name: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  status: ChargerStatus;
+}
+
 interface Props {
-  chargers: Charger[];
+  stations: MapStation[];
   selectedId: string | undefined;
   onSelect: (id: string) => void;
   /** The user's position, if they shared it. */
@@ -36,14 +47,14 @@ const londonTopLeft = main.project({ latitude: LONDON_BOUNDS.north, longitude: L
 const londonBottomRight = main.project({ latitude: LONDON_BOUNDS.south, longitude: LONDON_BOUNDS.east });
 
 /**
- * Hand-drawn SVG map of Great Britain with the chargers: no map library, no
- * tiles, no requests. A click on an available charger selects it; the cards
+ * Hand-drawn SVG map of Great Britain with the charging stations: no map library, no
+ * tiles, no requests. A click on a station with a working point selects it; the cards
  * next to it offer the same choice to keyboard and screen-reader users.
  */
-export function ChargerMap({ chargers, selectedId, onSelect, position }: Props) {
+export function StationMap({ stations, selectedId, onSelect, position }: Props) {
   const { t } = useI18n();
 
-  const marker = (charger: Charger, x: number, y: number, label: string, labelAbove: boolean) => {
+  const marker = (charger: MapStation, x: number, y: number, label: string, labelAbove: boolean) => {
     const unavailable = charger.status !== 'AVAILABLE';
     const selected = charger.id === selectedId;
     return (
@@ -71,8 +82,8 @@ export function ChargerMap({ chargers, selectedId, onSelect, position }: Props) 
     );
   };
 
-  const london = chargers.filter((c) => inBounds(c, LONDON_BOUNDS));
-  const elsewhere = chargers.filter((c) => !inBounds(c, LONDON_BOUNDS));
+  const london = stations.filter((c) => inBounds(c, LONDON_BOUNDS));
+  const elsewhere = stations.filter((c) => !inBounds(c, LONDON_BOUNDS));
   const insetHeight = inset.height;
   const you = position && inBounds(position, MAP_BOUNDS) ? main.project(position) : undefined;
   const youInLondon = position && inBounds(position, LONDON_BOUNDS) ? inset.project(position) : undefined;

@@ -1,12 +1,31 @@
 /**
- * Seeds sample chargers. Idempotent: upserts by the unique `code`, so it is
- * safe to run on every deploy (`npx prisma db seed`).
+ * Seeds sample charging stations with their charging points. Idempotent: upserts
+ * stations and points by their unique codes, so it is safe to run on every deploy
+ * (`npx prisma db seed`).
  */
 import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { ChargerStatus, PrismaClient, ConnectorType } from '../src/generated/prisma/client.js';
 
-const chargers = [
+const { CCS, TYPE2, CHADEMO } = ConnectorType;
+const { OUT_OF_SERVICE } = ChargerStatus;
+
+interface PointSeed {
+  powerKw: number;
+  connectorType: ConnectorType;
+  status?: ChargerStatus;
+}
+
+/** Points are numbered in order: the first entry is point 1 (code "<station>-1"). */
+const stations: {
+  code: string;
+  name: string;
+  address: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  points: PointSeed[];
+}[] = [
   {
     code: 'LDN-01',
     name: 'King’s Cross Rapid Hub',
@@ -14,8 +33,14 @@ const chargers = [
     city: 'London',
     latitude: 51.5355,
     longitude: -0.1243,
-    powerKw: 150,
-    connectorType: ConnectorType.CCS,
+    points: [
+      { powerKw: 150, connectorType: CCS },
+      { powerKw: 150, connectorType: CCS },
+      { powerKw: 150, connectorType: CCS },
+      { powerKw: 50, connectorType: CHADEMO },
+      // Shows a single point out of service at an otherwise working station.
+      { powerKw: 22, connectorType: TYPE2, status: OUT_OF_SERVICE },
+    ],
   },
   {
     code: 'LDN-02',
@@ -24,8 +49,12 @@ const chargers = [
     city: 'London',
     latitude: 51.4831,
     longitude: -0.1447,
-    powerKw: 50,
-    connectorType: ConnectorType.CHADEMO,
+    points: [
+      { powerKw: 50, connectorType: CHADEMO },
+      { powerKw: 50, connectorType: CHADEMO },
+      { powerKw: 50, connectorType: CCS },
+      { powerKw: 50, connectorType: CCS },
+    ],
   },
   {
     code: 'MAN-01',
@@ -34,8 +63,12 @@ const chargers = [
     city: 'Manchester',
     latitude: 53.4775,
     longitude: -2.2309,
-    powerKw: 22,
-    connectorType: ConnectorType.TYPE2,
+    points: [
+      { powerKw: 22, connectorType: TYPE2 },
+      { powerKw: 22, connectorType: TYPE2 },
+      { powerKw: 22, connectorType: TYPE2 },
+      { powerKw: 22, connectorType: TYPE2 },
+    ],
   },
   {
     code: 'EDI-01',
@@ -44,8 +77,12 @@ const chargers = [
     city: 'Edinburgh',
     latitude: 55.952,
     longitude: -3.1893,
-    powerKw: 100,
-    connectorType: ConnectorType.CCS,
+    points: [
+      { powerKw: 100, connectorType: CCS },
+      { powerKw: 100, connectorType: CCS },
+      { powerKw: 100, connectorType: CCS },
+      { powerKw: 50, connectorType: CHADEMO },
+    ],
   },
   {
     code: 'BRS-01',
@@ -54,20 +91,27 @@ const chargers = [
     city: 'Bristol',
     latitude: 51.4495,
     longitude: -2.5823,
-    powerKw: 7,
-    connectorType: ConnectorType.TYPE2,
+    points: [
+      { powerKw: 7, connectorType: TYPE2 },
+      { powerKw: 7, connectorType: TYPE2 },
+      { powerKw: 7, connectorType: TYPE2 },
+      { powerKw: 22, connectorType: TYPE2 },
+    ],
   },
   {
-    // Shows how the app handles a charger that cannot be booked.
+    // Shows how the app handles a station that cannot be booked at all.
     code: 'LDN-03',
     name: 'Canary Wharf (maintenance)',
     address: 'Montgomery Square, E14 5AB',
     city: 'London',
     latitude: 51.5049,
     longitude: -0.0195,
-    powerKw: 50,
-    connectorType: ConnectorType.CCS,
-    status: ChargerStatus.OUT_OF_SERVICE,
+    points: [
+      { powerKw: 50, connectorType: CCS, status: OUT_OF_SERVICE },
+      { powerKw: 50, connectorType: CCS, status: OUT_OF_SERVICE },
+      { powerKw: 50, connectorType: CCS, status: OUT_OF_SERVICE },
+      { powerKw: 50, connectorType: CCS, status: OUT_OF_SERVICE },
+    ],
   },
 ];
 
@@ -79,14 +123,18 @@ async function main(): Promise<void> {
 
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
   try {
-    for (const charger of chargers) {
-      await prisma.charger.upsert({
-        where: { code: charger.code },
-        create: charger,
-        update: charger,
-      });
+    let points = 0;
+    for (const { points: pointSeeds, ...site } of stations) {
+      const station = await prisma.station.upsert({ where: { code: site.code }, create: site, update: site });
+      for (const [index, point] of pointSeeds.entries()) {
+        const number = index + 1;
+        const data = { ...point, status: point.status ?? ChargerStatus.AVAILABLE, stationId: station.id, number };
+        const code = `${station.code}-${number}`;
+        await prisma.charger.upsert({ where: { code }, create: { ...data, code }, update: data });
+        points++;
+      }
     }
-    console.log(`Seeded ${chargers.length} chargers.`);
+    console.log(`Seeded ${stations.length} stations with ${points} charging points.`);
   } finally {
     await prisma.$disconnect();
   }

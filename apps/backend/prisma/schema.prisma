@@ -20,7 +20,7 @@ enum ConnectorType {
   CHADEMO
 }
 
-/// Whether a charger can be booked. OUT_OF_SERVICE chargers stay listed (with their history) but take no new bookings.
+/// Whether a charging point can be booked. OUT_OF_SERVICE points stay listed (with their history) but take no new bookings.
 enum ChargerStatus {
   AVAILABLE
   OUT_OF_SERVICE
@@ -31,46 +31,65 @@ enum ReservationStatus {
   CANCELLED
 }
 
+/// A charging site ("strefa ładowania"): one address with several charging points.
+model Station {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// Short human-readable identifier shown in the UI, e.g. "LDN-01".
+  code      String   @unique @db.VarChar(32)
+  name      String   @db.VarChar(120)
+  address   String   @db.VarChar(200)
+  city      String   @db.VarChar(80)
+  latitude  Float
+  longitude Float
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  chargers Charger[]
+
+  @@map("stations")
+}
+
+/// One charging point ("stanowisko") of a station: the unit that is booked.
+/// Overlap protection works per charging point (exclusion constraint on reservations.charger_id).
 model Charger {
   id            String        @id @default(uuid()) @db.Uuid
-  /// Short human-readable identifier shown in the UI, e.g. "LDN-01".
-  code          String        @unique @db.VarChar(32)
-  name          String        @db.VarChar(120)
-  address       String        @db.VarChar(200)
-  city          String        @db.VarChar(80)
-  latitude      Float
-  longitude     Float
+  stationId     String        @map("station_id") @db.Uuid
+  /// Position at the station, shown as "Point 2"; unique within the station.
+  number        Int
+  /// Unique identifier of the point, "<station code>-<number>", e.g. "LDN-01-2".
+  code          String        @unique @db.VarChar(40)
   powerKw       Int           @map("power_kw")
   connectorType ConnectorType @map("connector_type")
   status        ChargerStatus @default(AVAILABLE)
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
 
+  station      Station       @relation(fields: [stationId], references: [id], onDelete: Restrict)
   reservations Reservation[]
 
+  @@unique([stationId, number])
   @@map("chargers")
 }
 
 model Reservation {
-  id          String            @id @default(uuid()) @db.Uuid
-  chargerId   String            @map("charger_id") @db.Uuid
+  id             String            @id @default(uuid()) @db.Uuid
+  chargerId      String            @map("charger_id") @db.Uuid
   /// Anonymous client identifier (UUID generated and stored by the web/mobile
   /// client). Lets a user see "my reservations" without an auth system;
   /// can later be replaced by a real user id.
-  ownerId     String            @map("owner_id") @db.Uuid
+  ownerId        String            @map("owner_id") @db.Uuid
   /// Half-open interval [startsAt, endsAt).
-  startsAt    DateTime          @map("starts_at") @db.Timestamptz(3)
-  endsAt      DateTime          @map("ends_at") @db.Timestamptz(3)
+  startsAt       DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt         DateTime          @map("ends_at") @db.Timestamptz(3)
   /// Cancelled reservations are kept for history and no longer block the slot.
-  status      ReservationStatus @default(ACTIVE)
-  cancelledAt DateTime?         @map("cancelled_at") @db.Timestamptz(3)
-  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  status         ReservationStatus @default(ACTIVE)
+  cancelledAt    DateTime?         @map("cancelled_at") @db.Timestamptz(3)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
   /// Client-generated key of the booking request (Idempotency-Key header). A repeated request
   /// with the same key (double click, network retry) returns this reservation instead of a new one.
-  idempotencyKey String?        @map("idempotency_key") @db.VarChar(64)
+  idempotencyKey String?           @map("idempotency_key") @db.VarChar(64)
   /// Optional contact for booking confirmations (email) and, later, SMS reminders (E.164 phone).
-  contactEmail   String?        @map("contact_email") @db.VarChar(254)
-  contactPhone   String?        @map("contact_phone") @db.VarChar(16)
+  contactEmail   String?           @map("contact_email") @db.VarChar(254)
+  contactPhone   String?           @map("contact_phone") @db.VarChar(16)
 
   charger Charger @relation(fields: [chargerId], references: [id], onDelete: Restrict)
 

@@ -1,7 +1,6 @@
 import type {
   ApiErrorBody,
   AvailabilityResponse,
-  Charger,
   ChargingWindowResponse,
   CreateReservationRequest,
   EnergyMixResponse,
@@ -9,6 +8,8 @@ import type {
   OccupancyResponse,
   RescheduleReservationRequest,
   Reservation,
+  Station,
+  WindowShareResponse,
 } from './types';
 import { getClientId } from './client-id';
 
@@ -118,8 +119,12 @@ export const api = {
   /** Without `date` the next 48 hours are searched; with it, one UK day. */
   getChargingWindow: (hours: number, date?: string) =>
     request<ChargingWindowResponse>(`/energy/charging-window?${query({ hours, date })}`),
+  /** Clean share of the window [startsAt, startsAt + hours) and the cleanest one for comparison. */
+  getWindowShare: (startsAt: string, hours: number) =>
+    request<WindowShareResponse>(`/energy/window-share?${query({ startsAt, hours })}`),
 
-  getChargers: () => request<Charger[]>('/chargers'),
+  /** Charging stations with their points (the bookable units). */
+  getStations: () => request<Station[]>('/stations'),
   getOccupancy: (chargerId: string, from: Date, to: Date) =>
     request<OccupancyResponse>(`/chargers/${chargerId}/occupancy?${query({ from: from.toISOString(), to: to.toISOString() })}`),
   getAvailability: (startsAt: string, hours: number) =>

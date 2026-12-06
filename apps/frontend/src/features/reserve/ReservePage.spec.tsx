@@ -1,14 +1,27 @@
 import { screen, within } from '@testing-library/react';
 import { ApiError, api } from '../../api/client';
-import type { Charger, Reservation } from '../../api/types';
+import type { AvailabilityResponse, ChargingPoint, Reservation, Station, WindowShareResponse } from '../../api/types';
 import { renderWithI18n } from '../../test/render';
 import { ReservePage } from './ReservePage';
 
-const chargers: Charger[] = [
-  { id: 'c0', code: 'LDN-00', name: 'Closed', address: 'Somewhere', city: 'London', latitude: 0, longitude: 0, powerKw: 50, connectorType: 'CCS', status: 'OUT_OF_SERVICE' },
-  { id: 'c1', code: 'LDN-01', name: "King's Cross", address: 'York Way', city: 'London', latitude: 0, longitude: 0, powerKw: 150, connectorType: 'CCS', status: 'AVAILABLE' },
-  { id: 'c2', code: 'MAN-01', name: 'Piccadilly', address: 'Store Street', city: 'Manchester', latitude: 0, longitude: 0, powerKw: 22, connectorType: 'TYPE2', status: 'AVAILABLE' },
+const point = (id: string, code: string, number: number, extra: Partial<ChargingPoint> = {}): ChargingPoint => ({
+  id,
+  code,
+  number,
+  powerKw: 150,
+  connectorType: 'CCS',
+  status: 'AVAILABLE',
+  ...extra,
+});
+
+/** LDN-00 is closed, LDN-01 has two points (c1, c3), MAN-01 one (c2). */
+const stations: Station[] = [
+  { id: 's0', code: 'LDN-00', name: 'Closed', address: 'Somewhere', city: 'London', latitude: 0, longitude: 0, chargers: [point('c0', 'LDN-00-1', 1, { status: 'OUT_OF_SERVICE' })] },
+  { id: 's1', code: 'LDN-01', name: "King's Cross", address: 'York Way', city: 'London', latitude: 0, longitude: 0, chargers: [point('c1', 'LDN-01-1', 1), point('c3', 'LDN-01-2', 2, { powerKw: 50, connectorType: 'CHADEMO' })] },
+  { id: 's2', code: 'MAN-01', name: 'Piccadilly', address: 'Store Street', city: 'Manchester', latitude: 0, longitude: 0, chargers: [point('c2', 'MAN-01-1', 1, { powerKw: 22, connectorType: 'TYPE2' })] },
 ];
+
+const booked = (id: string, number: number, name: string) => ({ id, code: `X-${number}`, number, stationCode: 'X', name, city: '' });
 
 // 10:00 two days from now: always in the future and never crossing midnight, whenever the test runs.
 const start = new Date();
@@ -17,18 +30,54 @@ start.setHours(10, 0, 0, 0);
 const draft = { startsAt: start.toISOString(), hours: 2 };
 const params = { start: draft.startsAt, hours: draft.hours };
 
-function mockApi() {
-  vi.spyOn(api, 'getChargers').mockResolvedValue(chargers);
-  vi.spyOn(api, 'getOccupancy').mockResolvedValue({ chargerId: 'c1', from: '', to: '', reserved: [] });
-  vi.spyOn(api, 'getMyReservations').mockResolvedValue([]);
+/** Availability at the chosen time: the given points are taken, the closed one is out of service. */
+function availability(taken: string[] = []): AvailabilityResponse {
+  return {
+    startsAt: draft.startsAt,
+    endsAt: draft.startsAt,
+    chargers: stations.flatMap((s) =>
+      s.chargers.map((c) => {
+        const reason = c.status !== 'AVAILABLE' ? ('OUT_OF_SERVICE' as const) : taken.includes(c.id) ? ('RESERVED' as const) : null;
+        return { chargerId: c.id, code: c.code, stationId: s.id, number: c.number, available: reason === null, reason };
+      }),
+    ),
+  };
 }
 
+const windowShare = (overrides: Partial<WindowShareResponse> = {}): WindowShareResponse => ({
+  startsAt: draft.startsAt,
+  endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
+  hours: 2,
+  cleanShare: 62,
+  coverage: { intervals: 4, expectedIntervals: 4, complete: true },
+  slots: [],
+  cleanest: null,
+  dataFetchedAt: '',
+  stale: false,
+  ...overrides,
+});
+
+function mockApi() {
+  vi.spyOn(api, 'getStations').mockResolvedValue(stations);
+  vi.spyOn(api, 'getOccupancy').mockResolvedValue({ chargerId: 'c1', from: '', to: '', reserved: [] });
+  vi.spyOn(api, 'getMyReservations').mockResolvedValue([]);
+  vi.spyOn(api, 'getAvailability').mockResolvedValue(availability());
+  // Answers for whatever window is asked, like the server.
+  vi.spyOn(api, 'getWindowShare').mockImplementation(async (startsAt, hours) =>
+    windowShare({ startsAt, hours, endsAt: new Date(new Date(startsAt).getTime() + hours * 3_600_000).toISOString() }),
+  );
+}
+
+/** The radio of a charging point in step 2. */
+const pointRadio = (number: number) =>
+  within(screen.getByRole('group', { name: /Choose a charging point/ })).getByRole('radio', { name: new RegExp(`Point ${number}`) });
+
 describe('ReservePage', () => {
-  it('books the selected charger for the pre-filled window', async () => {
+  it('books a point of the chosen station for the pre-filled window', async () => {
     mockApi();
     const created = {
       id: 'r1',
-      charger: { id: 'c2', code: 'MAN-01', name: 'Piccadilly', city: 'Manchester' },
+      charger: { id: 'c2', code: 'MAN-01-1', number: 1, stationCode: 'MAN-01', name: 'Piccadilly', city: 'Manchester' },
       startsAt: draft.startsAt,
       endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
     } as Reservation;
@@ -39,16 +88,19 @@ describe('ReservePage', () => {
     await user.click(screen.getByRole('button', { name: 'Book' }));
     await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
+    // The station's only point is selected with it.
+    expect(pointRadio(1)).toBeChecked();
     expect(create).toHaveBeenCalledWith({ chargerId: 'c2', startsAt: draft.startsAt, hours: 2 }, expect.any(String));
-    expect(await screen.findByText(/Booked MAN-01 Piccadilly/)).toBeInTheDocument();
+    expect(await screen.findByText(/Booked Piccadilly · Point 1/)).toBeInTheDocument();
   });
 
-  it('does not offer an out-of-service charger', async () => {
+  it('does not offer a station without a working point', async () => {
     mockApi();
     renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
     const closed = await screen.findByRole('radio', { name: /LDN-00/ });
     expect(closed).toBeDisabled();
     expect(screen.getByRole('radio', { name: /LDN-01/ })).toBeChecked();
+    expect(pointRadio(1)).toBeChecked();
     expect(within(closed.closest('label')!).getByText('Out of service')).toBeInTheDocument();
   });
 
@@ -62,10 +114,10 @@ describe('ReservePage', () => {
     await user.dblClick(book);
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     await user.dblClick(screen.getByRole('button', { name: 'Confirm booking' }));
-    finish({ ...({} as Reservation), charger: { id: 'c1', code: 'LDN-01', name: '', city: '' }, startsAt: draft.startsAt, endsAt: draft.startsAt });
+    finish({ ...({} as Reservation), charger: booked('c1', 1, "King's Cross"), startsAt: draft.startsAt, endsAt: draft.startsAt });
 
     expect(create).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText(/Booked LDN-01/)).toBeInTheDocument();
+    expect(await screen.findByText(/Booked King's Cross · Point 1/)).toBeInTheDocument();
   });
 
   it('repeats a failed attempt with the same idempotency key and uses a new one after a change', async () => {
@@ -87,27 +139,37 @@ describe('ReservePage', () => {
     expect(create.mock.calls[2][1]).not.toBe(create.mock.calls[0][1]);
   });
 
-  it('suggests free chargers when the slot is taken and switches to one', async () => {
+  it('suggests free points when the slot is taken and switches to one at another station', async () => {
     mockApi();
     vi.spyOn(api, 'createReservation').mockRejectedValue(new ApiError(409, 'SLOT_TAKEN', 'taken', { conflicts: [] }));
-    const availability = vi.spyOn(api, 'getAvailability').mockResolvedValue({
-      startsAt: draft.startsAt,
-      endsAt: draft.startsAt,
-      chargers: [
-        { chargerId: 'c0', code: 'LDN-00', available: false, reason: 'OUT_OF_SERVICE' },
-        { chargerId: 'c1', code: 'LDN-01', available: false, reason: 'RESERVED' },
-        { chargerId: 'c2', code: 'MAN-01', available: true, reason: null },
-      ],
-    });
+    // Both points of King's Cross are taken: point 1 stays preselected, the calendar shows when it is free.
+    const free = vi.spyOn(api, 'getAvailability').mockResolvedValue(availability(['c1', 'c3']));
     const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
     await user.click(await screen.findByRole('button', { name: 'Book' }));
     await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
-    expect(availability).toHaveBeenCalledWith(draft.startsAt, 2);
-    await user.click(await screen.findByRole('button', { name: 'MAN-01' }));
+    expect(free).toHaveBeenCalledWith(draft.startsAt, 2);
+    await user.click(await screen.findByRole('button', { name: 'MAN-01-1' }));
     expect(screen.getByRole('radio', { name: /MAN-01/ })).toBeChecked();
+    expect(pointRadio(1)).toBeChecked();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('suggests another point of the same station first', async () => {
+    mockApi();
+    vi.spyOn(api, 'createReservation').mockRejectedValue(new ApiError(409, 'SLOT_TAKEN', 'taken', { conflicts: [] }));
+    vi.spyOn(api, 'getAvailability').mockResolvedValue(availability(['c1']));
+    const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+    // Point 2 is free and preselected; the user insists on the taken point 1.
+    await vi.waitFor(() => expect(pointRadio(2)).toBeChecked());
+    await user.click(pointRadio(1));
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
+
+    const suggestions = await screen.findByText('Free at this time:');
+    expect(within(suggestions.parentElement!).getAllByRole('button').map((b) => b.textContent)).toEqual(['LDN-01-2', 'MAN-01-1']);
   });
 
   it('explains a taken slot and lists the conflicting bookings', async () => {
@@ -121,7 +183,7 @@ describe('ReservePage', () => {
     await user.click(await screen.findByRole('button', { name: 'Book' }));
     await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
-    expect(await screen.findByText('This charger is already booked at that time. Choose another time or charger.')).toBeInTheDocument();
+    expect(await screen.findByText('This charging point is already booked at that time. Choose another time or point.')).toBeInTheDocument();
     expect(screen.getByText('Already booked:').nextElementSibling?.children).toHaveLength(1);
   });
 
@@ -143,7 +205,7 @@ describe('ReservePage', () => {
     const otherRange = { startsAt: new Date(start.getTime() + 3 * 3_600_000).toISOString(), endsAt: new Date(start.getTime() + 4 * 3_600_000).toISOString() };
     vi.spyOn(api, 'getOccupancy').mockResolvedValue({ chargerId: 'c1', from: '', to: '', reserved: [mineRange, otherRange] });
     vi.spyOn(api, 'getMyReservations').mockResolvedValue([
-      { id: 'r1', charger: { id: 'c1', code: 'LDN-01', name: '', city: '' }, ...mineRange, hours: 1, status: 'ACTIVE', state: 'UPCOMING', createdAt: '', cancelledAt: null, contact: { email: null, phone: null } },
+      { id: 'r1', charger: booked('c1', 1, "King's Cross"), ...mineRange, hours: 1, status: 'ACTIVE', state: 'UPCOMING', createdAt: '', cancelledAt: null, contact: { email: null, phone: null } },
     ]);
     const { container } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
@@ -160,7 +222,7 @@ describe('ReservePage', () => {
       mockApi();
       const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
         id: 'r1',
-        charger: { id: 'c1', code: 'LDN-01', name: '', city: '' },
+        charger: booked('c1', 1, "King's Cross"),
         startsAt: draft.startsAt,
         endsAt: draft.startsAt,
       } as Reservation);
@@ -176,7 +238,7 @@ describe('ReservePage', () => {
         { chargerId: 'c1', startsAt: draft.startsAt, hours: 2, contactEmail: 'maks@example.com', contactPhone: '+447700900123' },
         expect.any(String),
       );
-      await screen.findByText(/Booked LDN-01/);
+      await screen.findByText(/Booked King's Cross · Point 1/);
       expect(JSON.parse(localStorage.getItem('codibly.contact')!)).toMatchObject({ email: 'maks@example.com', phone: '0044 7700 900-123' });
     });
 
@@ -194,18 +256,109 @@ describe('ReservePage', () => {
     });
   });
 
-  it('fills in the charger from a shared link', async () => {
+  it('fills in the station from a shared link (older links name only the station)', async () => {
     mockApi();
     renderWithI18n(<ReservePage params={{ ...params, charger: 'MAN-01' }} source="link" onShowReservations={vi.fn()} />);
     expect(await screen.findByRole('radio', { name: /MAN-01/ })).toBeChecked();
     expect(screen.getByText('Filled in from a shared link.')).toBeInTheDocument();
   });
 
+  it('fills in the exact point from a shared link', async () => {
+    mockApi();
+    renderWithI18n(<ReservePage params={{ ...params, charger: 'LDN-01-2' }} source="link" onShowReservations={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: /LDN-01/ })).toBeChecked();
+    await vi.waitFor(() => expect(pointRadio(2)).toBeChecked());
+  });
+
+  describe('charging points', () => {
+    it('shows which points are taken at the chosen time and preselects a free one', async () => {
+      mockApi();
+      vi.spyOn(api, 'getAvailability').mockResolvedValue(availability(['c1']));
+      const create = vi.spyOn(api, 'createReservation').mockResolvedValue({ charger: booked('c3', 2, "King's Cross"), startsAt: draft.startsAt, endsAt: draft.startsAt } as Reservation);
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      await vi.waitFor(() => expect(pointRadio(2)).toBeChecked());
+      expect(pointRadio(1).closest('label')).toHaveTextContent('Taken at this time');
+      expect(pointRadio(2).closest('label')).toHaveTextContent('50 kW · CHAdeMO');
+      expect(pointRadio(2).closest('label')).toHaveTextContent('Free at this time');
+
+      await user.click(screen.getByRole('button', { name: 'Book' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
+      expect(create.mock.calls[0][0].chargerId).toBe('c3');
+    });
+
+    it('books exactly the point the user picked', async () => {
+      mockApi();
+      const create = vi.spyOn(api, 'createReservation').mockResolvedValue({ charger: booked('c3', 2, "King's Cross"), startsAt: draft.startsAt, endsAt: draft.startsAt } as Reservation);
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      await screen.findByRole('group', { name: /Choose a charging point/ });
+      await user.click(pointRadio(2));
+      await user.click(screen.getByRole('button', { name: 'Book' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
+      expect(create.mock.calls[0][0].chargerId).toBe('c3');
+      expect(await screen.findByText(/Booked King's Cross · Point 2/)).toBeInTheDocument();
+    });
+
+    it('asks for the availability again when the time changes', async () => {
+      mockApi();
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+      await user.selectOptions(await screen.findByLabelText('Duration'), '4');
+      await vi.waitFor(() => expect(api.getAvailability).toHaveBeenCalledWith(draft.startsAt, 4));
+    });
+  });
+
+  describe('clean energy of the window', () => {
+    it('shows the forecast share of the chosen window and follows changes of the duration', async () => {
+      mockApi();
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      expect(await screen.findByText('62%')).toBeInTheDocument();
+      expect(api.getWindowShare).toHaveBeenCalledWith(draft.startsAt, 2);
+      // Point 1 of King's Cross: 150 kW × 2 h.
+      expect(screen.getByText(/up to 300 kWh, about 186 kWh of it clean/)).toBeInTheDocument();
+
+      await user.selectOptions(screen.getByLabelText('Duration'), '3');
+      await vi.waitFor(() => expect(api.getWindowShare).toHaveBeenCalledWith(draft.startsAt, 3));
+    });
+
+    it('moves the booking to a cleaner window on request', async () => {
+      mockApi();
+      const cleaner = new Date(start);
+      cleaner.setDate(cleaner.getDate() + 1);
+      cleaner.setHours(2, 0, 0, 0);
+      vi.spyOn(api, 'getWindowShare').mockImplementation(async (startsAt, hours) =>
+        windowShare({
+          startsAt,
+          hours,
+          cleanest: { start: cleaner.toISOString(), end: new Date(cleaner.getTime() + 2 * 3_600_000).toISOString(), cleanShare: 90 },
+        }),
+      );
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      await user.click(await screen.findByRole('button', { name: 'Use this time' }));
+      expect(screen.getByLabelText('Time (every 30 minutes)')).toHaveValue('02:00');
+      await vi.waitFor(() => expect(api.getWindowShare).toHaveBeenCalledWith(cleaner.toISOString(), 2));
+    });
+
+    it('says when the window is beyond the forecast, and the booking still works', async () => {
+      mockApi();
+      vi.spyOn(api, 'getWindowShare').mockResolvedValue(
+        windowShare({ cleanShare: null, coverage: { intervals: 0, expectedIntervals: 4, complete: false } }),
+      );
+      const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+      expect(await screen.findByText(/covers about the next two days/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Book' }));
+      expect(screen.getByRole('dialog', { name: 'Confirm your booking' })).toHaveTextContent('Clean energy (forecast)no forecast yet');
+    });
+  });
+
   describe('changing a reservation', () => {
     const range = { startsAt: draft.startsAt, endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString() };
     const existing: Reservation = {
       id: '7d0c6a43-1f2e-4b5a-9c8d-0e1f2a3b4c5d',
-      charger: { id: 'c1', code: 'LDN-01', name: "King's Cross", city: 'London' },
+      charger: { id: 'c1', code: 'LDN-01-1', number: 1, stationCode: 'LDN-01', name: "King's Cross", city: 'London' },
       ...range,
       hours: 2,
       status: 'ACTIVE',
@@ -214,7 +367,7 @@ describe('ReservePage', () => {
       cancelledAt: null,
       contact: { email: null, phone: null },
     };
-    const editParams = { edit: existing.id, charger: 'LDN-01', start: existing.startsAt, hours: 2 };
+    const editParams = { edit: existing.id, charger: 'LDN-01-1', start: existing.startsAt, hours: 2 };
 
     it('moves the reservation with PATCH and does not block its own old time', async () => {
       mockApi();
@@ -225,7 +378,7 @@ describe('ReservePage', () => {
       const create = vi.spyOn(api, 'createReservation');
       const { user, container } = renderWithI18n(<ReservePage params={editParams} onShowReservations={vi.fn()} />);
 
-      expect(await screen.findByText(/Changing your reservation of LDN-01/)).toBeInTheDocument();
+      expect(await screen.findByText(/Changing your reservation of King's Cross · Point 1/)).toBeInTheDocument();
       expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
       await vi.waitFor(() => expect(container.querySelectorAll('.calendar-block.block-selection')).toHaveLength(1));
       expect(container.querySelectorAll('.calendar-block.block-mine, .calendar-block.block-booked')).toHaveLength(0);
@@ -236,7 +389,7 @@ describe('ReservePage', () => {
 
       expect(reschedule).toHaveBeenCalledWith(existing.id, { chargerId: 'c1', startsAt: draft.startsAt, hours: 3 });
       expect(create).not.toHaveBeenCalled();
-      expect(await screen.findByText(/Changed: LDN-01/)).toBeInTheDocument();
+      expect(await screen.findByText(/Changed: King's Cross · Point 1/)).toBeInTheDocument();
     });
 
     it('keeps the time of a reservation booked under the earlier 15-minute rule', async () => {
@@ -262,7 +415,7 @@ describe('ReservePage', () => {
       expect(await screen.findByText('This reservation can no longer be changed.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
       await user.click(screen.getByRole('button', { name: 'Book a new one instead' }));
-      expect(onNavigate).toHaveBeenCalledWith({ charger: 'LDN-01', start: existing.startsAt, hours: 2 });
+      expect(onNavigate).toHaveBeenCalledWith({ charger: 'LDN-01-1', start: existing.startsAt, hours: 2 });
     });
   });
 
@@ -282,7 +435,7 @@ describe('ReservePage', () => {
       mockApi();
       const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
         id: 'r1',
-        charger: { id: 'c1', code: 'LDN-01', name: '', city: '' },
+        charger: booked('c1', 1, "King's Cross"),
         startsAt: draft.startsAt,
         endsAt: draft.startsAt,
       } as Reservation);
@@ -299,7 +452,7 @@ describe('ReservePage', () => {
       mockApi();
       const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
         id: 'r1',
-        charger: { id: 'c1', code: 'LDN-01', name: '', city: '' },
+        charger: booked('c1', 1, "King's Cross"),
         startsAt: draft.startsAt,
         endsAt: draft.startsAt,
       } as Reservation);
@@ -322,8 +475,9 @@ describe('ReservePage', () => {
 
       await user.click(await screen.findByRole('button', { name: 'Book' }));
       const dialog = screen.getByRole('dialog', { name: 'Confirm your booking' });
-      expect(dialog).toHaveTextContent("LDN-01 King's Cross, York Way, London");
+      expect(dialog).toHaveTextContent("King's Cross · Point 1, York Way, London");
       expect(dialog).toHaveTextContent('Duration2 h');
+      expect(dialog).toHaveTextContent('Clean energy (forecast)62%');
       expect(dialog).toHaveTextContent('Notificationsnone');
       expect(create).not.toHaveBeenCalled();
 
@@ -332,15 +486,26 @@ describe('ReservePage', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
-    it('does not swap a chosen charger that went out of service for another one', async () => {
+    it('does not swap a chosen point that went out of service for another one', async () => {
       mockApi();
-      vi.spyOn(api, 'getChargers').mockResolvedValue(
-        chargers.map((c) => (c.code === 'MAN-01' ? { ...c, status: 'OUT_OF_SERVICE' as const } : c)),
-      );
-      renderWithI18n(<ReservePage params={{ ...params, charger: 'MAN-01' }} source="link" onShowReservations={vi.fn()} />);
+      const broken = stations.map((s) => ({
+        ...s,
+        chargers: s.chargers.map((c) => (c.id === 'c3' ? { ...c, status: 'OUT_OF_SERVICE' as const } : c)),
+      }));
+      vi.spyOn(api, 'getStations').mockResolvedValue(broken);
+      renderWithI18n(<ReservePage params={{ ...params, charger: 'LDN-01-2' }} source="link" onShowReservations={vi.fn()} />);
 
-      expect(await screen.findByText('The chosen charger MAN-01 is out of service now. Choose another one.')).toBeInTheDocument();
-      expect(screen.getAllByRole('radio').filter((r) => (r as HTMLInputElement).checked)).toHaveLength(0);
+      // Point 1 of the same station works, but the user asked for point 2: nothing is picked for them.
+      expect(await screen.findByText("Out of service now: King's Cross · Point 2. Choose another one.")).toBeInTheDocument();
+      expect(pointRadio(1)).not.toBeChecked();
+      expect(pointRadio(2)).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+    });
+
+    it('says so when a linked station has no working point', async () => {
+      mockApi();
+      renderWithI18n(<ReservePage params={{ ...params, charger: 'LDN-00' }} source="link" onShowReservations={vi.fn()} />);
+      expect(await screen.findByText('Out of service now: LDN-00 Closed. Choose another one.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
     });
 
@@ -348,7 +513,7 @@ describe('ReservePage', () => {
       mockApi();
       const existing: Reservation = {
         id: '7d0c6a43-1f2e-4b5a-9c8d-0e1f2a3b4c5d',
-        charger: { id: 'c1', code: 'LDN-01', name: "King's Cross", city: 'London' },
+        charger: { id: 'c1', code: 'LDN-01-1', number: 1, stationCode: 'LDN-01', name: "King's Cross", city: 'London' },
         startsAt: draft.startsAt,
         endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
         hours: 2,
@@ -360,7 +525,7 @@ describe('ReservePage', () => {
       };
       vi.spyOn(api, 'getMyReservations').mockResolvedValue([existing]);
       const { user } = renderWithI18n(
-        <ReservePage params={{ edit: existing.id, charger: 'LDN-01', start: existing.startsAt, hours: 2 }} onShowReservations={vi.fn()} />,
+        <ReservePage params={{ edit: existing.id, charger: 'LDN-01-1', start: existing.startsAt, hours: 2 }} onShowReservations={vi.fn()} />,
       );
 
       expect(await screen.findByText('Change the time, duration or charger to save.')).toBeInTheDocument();

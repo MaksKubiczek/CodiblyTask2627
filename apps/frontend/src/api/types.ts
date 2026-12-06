@@ -42,6 +42,19 @@ export interface ChargingWindowResponse extends DataFreshness {
   searchRange: { from: string; to: string };
 }
 
+/** Clean-energy share of a chosen charging window, e.g. the slot being booked. */
+export interface WindowShareResponse extends DataFreshness {
+  startsAt: string;
+  endsAt: string;
+  hours: number;
+  /** Average clean share (%) over the part of the window the forecast covers; null beyond the forecast. */
+  cleanShare: number | null;
+  coverage: { intervals: number; expectedIntervals: number; complete: boolean };
+  slots: Slot[];
+  /** The cleanest window of the same length in the next 48 hours, for comparison. */
+  cleanest: { start: string; end: string; cleanShare: number } | null;
+}
+
 export interface ForecastResponse extends DataFreshness {
   timezone: string;
   intervals: Slot[];
@@ -49,24 +62,57 @@ export interface ForecastResponse extends DataFreshness {
 
 export type ConnectorType = 'CCS' | 'TYPE2' | 'CHADEMO';
 
-export interface Charger {
+export type ChargerStatus = 'AVAILABLE' | 'OUT_OF_SERVICE';
+
+/** A charging point ("stanowisko") of a station: the unit that is booked. */
+export interface ChargingPoint {
   id: string;
+  /** e.g. "LDN-01-2" */
+  code: string;
+  /** Position at the station, shown as "Point 2". */
+  number: number;
+  powerKw: number;
+  connectorType: ConnectorType;
+  /** OUT_OF_SERVICE points are listed but cannot be booked. */
+  status: ChargerStatus;
+}
+
+/** A charging site with its points. */
+export interface Station {
+  id: string;
+  /** e.g. "LDN-01" */
   code: string;
   name: string;
   address: string;
   city: string;
   latitude: number;
   longitude: number;
-  powerKw: number;
-  connectorType: ConnectorType;
-  /** OUT_OF_SERVICE chargers are listed but cannot be booked. */
-  status: 'AVAILABLE' | 'OUT_OF_SERVICE';
+  /** Ordered by number. */
+  chargers: ChargingPoint[];
+}
+
+/** A charging point with the data of its station. */
+export interface Charger extends ChargingPoint {
+  stationId: string;
+  stationCode: string;
+  name: string;
+  address: string;
+  city: string;
+  latitude: number;
+  longitude: number;
 }
 
 export interface AvailabilityResponse {
   startsAt: string;
   endsAt: string;
-  chargers: { chargerId: string; code: string; available: boolean; reason: 'RESERVED' | 'OUT_OF_SERVICE' | null }[];
+  chargers: {
+    chargerId: string;
+    code: string;
+    stationId: string;
+    number: number;
+    available: boolean;
+    reason: 'RESERVED' | 'OUT_OF_SERVICE' | null;
+  }[];
 }
 
 export interface TimeRange {
@@ -86,7 +132,8 @@ export type ReservationState = 'UPCOMING' | 'ONGOING' | 'COMPLETED' | 'CANCELLED
 
 export interface Reservation {
   id: string;
-  charger: { id: string; code: string; name: string; city: string };
+  /** The booked charging point with the name and city of its station. */
+  charger: { id: string; code: string; number: number; stationCode: string; name: string; city: string };
   startsAt: string;
   endsAt: string;
   hours: number;

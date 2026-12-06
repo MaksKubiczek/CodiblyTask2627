@@ -164,6 +164,64 @@ describe('EnergyService', () => {
     });
   });
 
+  describe('getWindowShare', () => {
+    it('gives the clean share of the chosen window and the cleanest one for comparison', async () => {
+      const { service } = setup();
+      // 4 Dec 01:00-03:00: two slots at 60 % and two at 90 % (the 90 % stretch starts at 02:00).
+      const result = await service.getWindowShare('2026-12-04T01:00:00Z', 2);
+
+      expect(result).toMatchObject({
+        startsAt: '2026-12-04T01:00:00.000Z',
+        endsAt: '2026-12-04T03:00:00.000Z',
+        hours: 2,
+        cleanShare: 75,
+        coverage: { intervals: 4, expectedIntervals: 4, complete: true },
+        cleanest: { start: '2026-12-04T02:00:00.000Z', end: '2026-12-04T04:00:00.000Z', cleanShare: 90 },
+        stale: false,
+      });
+      expect(result.slots.map((s) => s.cleanShare)).toEqual([60, 60, 90, 90]);
+    });
+
+    it('accepts a start with an offset (the same instant)', async () => {
+      const { service } = setup();
+      const result = await service.getWindowShare('2026-12-04T03:00:00+01:00', 1);
+      expect(result.startsAt).toBe('2026-12-04T02:00:00.000Z');
+      expect(result.cleanShare).toBe(90);
+    });
+
+    it('reports the part of a window that the forecast covers', async () => {
+      const { service } = setup();
+      // The forecast ends on 5 Dec at 21:30 UK time (43 slots).
+      const result = await service.getWindowShare('2026-12-05T21:00:00Z', 2);
+      expect(result.cleanShare).toBe(45);
+      expect(result.coverage).toEqual({ intervals: 1, expectedIntervals: 4, complete: false });
+    });
+
+    it('answers with no share, not an error, for a window beyond the forecast', async () => {
+      const { service } = setup();
+      const result = await service.getWindowShare('2026-12-20T10:00:00Z', 3);
+      expect(result.cleanShare).toBeNull();
+      expect(result.coverage).toEqual({ intervals: 0, expectedIntervals: 6, complete: false });
+      expect(result.slots).toEqual([]);
+    });
+
+    it.each(['2026-12-04T01:15:00Z', '2026-12-04T01:45:00Z'])(
+      'rejects a start off the half-hour grid (%s) with 422 START_NOT_ALIGNED',
+      async (startsAt) => {
+        const { service, client } = setup();
+        await expectApiError(service.getWindowShare(startsAt, 1), 422, 'START_NOT_ALIGNED');
+        expect(client.getGeneration).not.toHaveBeenCalled();
+      },
+    );
+
+    it('uses the cached forecast like the other endpoints', async () => {
+      const { service, client } = setup();
+      await service.getChargingWindow(2);
+      await service.getWindowShare('2026-12-04T01:00:00Z', 2);
+      expect(client.getGeneration).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('getForecastTimeline', () => {
     it('returns sorted half-hour clean shares from the start of today', async () => {
       const { service, client } = setup();

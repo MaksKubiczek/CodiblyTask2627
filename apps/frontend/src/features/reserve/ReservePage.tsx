@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api } from '../../api/client';
-import type { AvailabilityResponse, Charger, Reservation, TimeRange } from '../../api/types';
+import type { AvailabilityResponse, Reservation, TimeRange } from '../../api/types';
 import { ConfirmDialog, DialogDetails } from '../../components/ConfirmDialog';
 import { ErrorMessage, Skeleton } from '../../components/feedback';
 import { useI18n } from '../../i18n/i18n';
@@ -14,6 +14,8 @@ import {
   type DraftError,
 } from '../../lib/reservation-rules';
 import { shareUrl, type ReserveParams } from '../../lib/route';
+import { defaultPoint, flattenStations, stationStatus } from '../../lib/stations';
+import { useWindowShare } from '../../lib/window-share';
 import {
   addDays,
   addHours,
@@ -25,7 +27,9 @@ import {
   toDateTimeLocal,
 } from '../../lib/time';
 import { useAsync } from '../../lib/use-async';
-import { ChargerPicker } from './ChargerPicker';
+import { CleanSharePanel } from './CleanSharePanel';
+import { PointPicker } from './PointPicker';
+import { StationPicker } from './StationPicker';
 import { WeekCalendar, type CalendarBlock } from './WeekCalendar';
 
 interface Props {
@@ -36,18 +40,6 @@ interface Props {
   onShowReservations: () => void;
   /** Opens the booking page with other values (e.g. leaves the edit mode). */
   onNavigate?: (params: ReserveParams) => void;
-}
-
-/**
- * The charger to book. A charger the user (or a link, or the reservation being changed) chose is
- * never swapped for another one behind their back: if it is out of service, nothing is selected
- * and the page says why. Without a choice, the first available charger is preselected.
- */
-function bookableCharger(chargers: Charger[] | undefined, chosenId: string | undefined): string | undefined {
-  if (chosenId !== undefined) {
-    return chargers?.find((c) => c.id === chosenId && c.status === 'AVAILABLE')?.id;
-  }
-  return chargers?.find((c) => c.status === 'AVAILABLE')?.id;
 }
 
 function conflictsOf(error: unknown): TimeRange[] {
@@ -65,9 +57,14 @@ const sameRange = (a: TimeRange, b: TimeRange) =>
 
 export function ReservePage({ params = {}, source, onShowReservations, onNavigate }: Props) {
   const i18n = useI18n();
-  const { t, formatDateTime, formatTime } = i18n;
+  const { t, formatDateTime, formatTime, formatPercent } = i18n;
   const [now, setNow] = useState(() => new Date());
-  const chargers = useAsync(() => api.getChargers(), []);
+  const stations = useAsync(() => api.getStations(), []);
+  /** Every charging point with its station's data. */
+  const points = stations.data ? flattenStations(stations.data) : undefined;
+  // The station the user clicked, and the point they picked. A point picked explicitly (by the user,
+  // a link or the reservation being changed) is never swapped behind their back.
+  const [stationId, setStationId] = useState<string>();
   const [chargerId, setChargerId] = useState<string>();
   // Reservations start on a half hour, so a start from a link is moved to the next one. A reservation being
   // changed keeps its own time, even one booked under the earlier 15-minute rule, so nothing moves unasked.
@@ -115,12 +112,54 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   const editMode = params.edit !== undefined && (mine.data === undefined || editing?.state === 'UPCOMING');
   const notEditable = params.edit !== undefined && !editMode;
 
-  const linkedId = chargers.data?.find((c) => c.code === params.charger)?.id;
-  const chosenId = chargerId ?? linkedId ?? (editMode ? editing?.charger.id : undefined);
-  const selectedId = bookableCharger(chargers.data, chosenId);
-  const chosenUnavailable = chosenId !== undefined && chargers.data !== undefined && selectedId === undefined;
+  const start = fromDateTimeLocal(startValue);
+  const end = start ? addHours(start, hours) : null;
 
-  const charger = chargers.data?.find((c) => c.id === selectedId);
+  // Which points are taken at the chosen time: shown next to each point, and a free one is preselected.
+  const availability = useAsync(
+    () => (start ? api.getAvailability(start.toISOString(), hours) : Promise.resolve(undefined)),
+    [start?.toISOString(), hours, refresh],
+  );
+  const busy = availability.data
+    ? new Set(
+        availability.data.chargers
+          .filter((c) => c.reason === 'RESERVED')
+          // The reservation being changed does not block its own point.
+          .filter((c) => !(editMode && c.chargerId === editing?.charger.id))
+          .map((c) => c.chargerId),
+      )
+    : undefined;
+
+  // A link names a point ("LDN-01-2") or, like older links, a station ("LDN-01").
+  const linkedPoint = points?.find((c) => c.code === params.charger);
+  const linkedStation = stations.data?.find((s) => s.code === params.charger);
+  const chosenId =
+    chargerId ??
+    (stationId === undefined ? (linkedPoint?.id ?? (editMode ? editing?.charger.id : undefined)) : undefined);
+  const chosenPoint = points?.find((c) => c.id === chosenId);
+  const station =
+    stations.data?.find((s) => s.id === (stationId ?? chosenPoint?.stationId ?? linkedStation?.id)) ??
+    (chosenId === undefined ? stations.data?.find((s) => stationStatus(s) === 'AVAILABLE') : undefined);
+  const selectedId =
+    chosenId !== undefined
+      ? chosenPoint?.status === 'AVAILABLE'
+        ? chosenId
+        : undefined
+      : station && defaultPoint(station, busy ?? new Set())?.id;
+  const charger = points?.find((c) => c.id === selectedId);
+  const share = useWindowShare(start, hours);
+  const pointLabel = (c: { name: string; number: number }) => `${c.name} · ${t('station.point', { number: c.number })}`;
+  // The point, or the station from a link, that was chosen but cannot be booked now: said, not swapped.
+  const unavailableChoice =
+    chosenId !== undefined
+      ? points !== undefined && selectedId === undefined
+        ? chosenPoint
+          ? pointLabel(chosenPoint)
+          : ''
+        : undefined
+      : station && stationStatus(station) !== 'AVAILABLE'
+        ? `${station.code} ${station.name}`
+        : undefined;
   const weekEnd = addDays(weekStart, 7);
 
   const occupancy = useAsync(
@@ -128,8 +167,6 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
     [selectedId, weekStart.getTime(), refresh],
   );
 
-  const start = fromDateTimeLocal(startValue);
-  const end = start ? addHours(start, hours) : null;
   // Editing: saving the same values would be a pointless write, so the button waits for a change.
   const unchanged =
     editMode &&
@@ -170,11 +207,13 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
     idempotencyKey.current = crypto.randomUUID();
   }
 
-  /** After "slot taken" or "charger unavailable": which other chargers are free at that time. */
+  /** After "slot taken" or "point unavailable": which other points are free then, those of the same station first. */
   async function loadAlternatives(startsAt: string, forHours: number, excludeId: string) {
+    const stationOf = points?.find((c) => c.id === excludeId)?.stationId;
     try {
-      const availability = await api.getAvailability(startsAt, forHours);
-      setAlternatives(availability.chargers.filter((c) => c.available && c.chargerId !== excludeId));
+      const free = await api.getAvailability(startsAt, forHours);
+      const others = free.chargers.filter((c) => c.available && c.chargerId !== excludeId);
+      setAlternatives([...others.filter((c) => c.stationId === stationOf), ...others.filter((c) => c.stationId !== stationOf)]);
     } catch {
       // Suggestions are a convenience; the error message itself is already shown.
     }
@@ -253,7 +292,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
       if (error instanceof ApiError && (error.code === 'SLOT_TAKEN' || error.code === 'CHARGER_UNAVAILABLE')) {
         void loadAlternatives(startsAt, hours, selectedId);
       }
-      if (error instanceof ApiError && error.code === 'CHARGER_UNAVAILABLE') chargers.reload();
+      if (error instanceof ApiError && error.code === 'CHARGER_UNAVAILABLE') stations.reload();
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -262,10 +301,16 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
     }
   }
 
-  if (chargers.error !== undefined) return <ErrorMessage error={chargers.error} onRetry={chargers.reload} />;
+  if (stations.error !== undefined) return <ErrorMessage error={stations.error} onRetry={stations.reload} />;
 
   const conflicts = conflictsOf(submitError);
   const span = (from: Date | string, to: Date | string) => `${formatDateTime(from)} – ${formatTime(to)}`;
+  // The forecast share of the window, as the dialog summarises it.
+  const cleanShareText = share.data
+    ? share.data.cleanShare === null
+      ? t('share.noForecastShort')
+      : `${formatPercent(share.data.cleanShare)}${share.data.coverage.complete ? '' : ` (${t('share.partialShort')})`}`
+    : '…';
   const bookNew = () => onNavigate?.({ charger: params.charger, start: params.start, hours: params.hours });
 
   return (
@@ -277,7 +322,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
         <div className="alert alert-info edit-banner">
           <span>
             {t('reserve.editing', {
-              charger: `${editing.charger.code} ${editing.charger.name}`,
+              charger: pointLabel(editing.charger),
               start: formatDateTime(editing.startsAt),
             })}
           </span>
@@ -295,23 +340,35 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
         </div>
       )}
 
-      {chosenUnavailable && (
+      {unavailableChoice !== undefined && (
         <div className="alert alert-warning" role="alert">
-          {t('reserve.chosenUnavailable', { charger: chargers.data?.find((c) => c.id === chosenId)?.code ?? '' })}
+          {t('reserve.chosenUnavailable', { charger: unavailableChoice })}
         </div>
       )}
 
-      {chargers.data ? (
-        <ChargerPicker
-          chargers={chargers.data}
+      {stations.data ? (
+        <StationPicker
+          stations={stations.data}
+          selectedId={station?.id}
+          onSelect={(id) => {
+            startNewAttempt();
+            setStationId(id);
+            setChargerId(undefined);
+          }}
+        />
+      ) : (
+        <Skeleton variant="card" count={5} />
+      )}
+      {station && (
+        <PointPicker
+          station={station}
           selectedId={selectedId}
+          busy={busy}
           onSelect={(id) => {
             startNewAttempt();
             setChargerId(id);
           }}
         />
-      ) : (
-        <Skeleton variant="card" count={5} />
       )}
 
       <h3 className="step-title">{t('reserve.chooseTime')}</h3>
@@ -366,6 +423,17 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
           </label>
           {end && <p className="muted">{t('reserve.ends', { end: formatDateTime(end) })}</p>}
           <p className="note">{t('reserve.rules')}</p>
+          {start && (
+            <CleanSharePanel
+              share={share}
+              hours={hours}
+              powerKw={charger?.powerKw}
+              onPick={(better) => {
+                pick(better);
+                setWeekStart(startOfWeek(better));
+              }}
+            />
+          )}
 
           {editMode ? (
             <p className="note">{t('reserve.editContact')}</p>
@@ -450,6 +518,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
                           className="button button-small"
                           onClick={() => {
                             startNewAttempt();
+                            setStationId(undefined);
                             setChargerId(alternative.chargerId);
                           }}
                         >
@@ -466,7 +535,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
             <div className="alert alert-success" role="status">
               <span>
                 {t(result.kind === 'booked' ? 'reserve.success' : 'reserve.rescheduled', {
-                  charger: `${result.reservation.charger.code} ${result.reservation.charger.name}`,
+                  charger: pointLabel(result.reservation.charger),
                   start: formatDateTime(result.reservation.startsAt),
                   end: formatTime(result.reservation.endsAt),
                 })}
@@ -506,7 +575,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
         <div className="card">
           {occupancy.error !== undefined && <ErrorMessage error={occupancy.error} onRetry={occupancy.reload} />}
           <WeekCalendar
-            title={t('calendar.title', { charger: charger ? `${charger.code} ${charger.name}` : '' })}
+            title={t('calendar.title', { charger: charger ? pointLabel(charger) : '' })}
             weekStart={weekStart}
             blocks={blocks}
             now={now}
@@ -535,16 +604,18 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
           {editMode && editing ? (
             <DialogDetails
               rows={[
-                [t('confirm.before'), `${editing.charger.code} ${editing.charger.name} · ${span(editing.startsAt, editing.endsAt)}`],
-                [t('confirm.after'), `${charger.code} ${charger.name} · ${span(start, end)}`],
+                [t('confirm.before'), `${pointLabel(editing.charger)} · ${span(editing.startsAt, editing.endsAt)}`],
+                [t('confirm.after'), `${pointLabel(charger)} · ${span(start, end)}`],
+                [t('confirm.cleanShare'), cleanShareText],
               ]}
             />
           ) : (
             <DialogDetails
               rows={[
-                [t('confirm.charger'), `${charger.code} ${charger.name}, ${charger.address}, ${charger.city}`],
+                [t('confirm.charger'), `${pointLabel(charger)}, ${charger.address}, ${charger.city}`],
                 [t('confirm.when'), span(start, end)],
                 [t('confirm.duration'), t('common.hours', { count: hours })],
+                [t('confirm.cleanShare'), cleanShareText],
                 [
                   t('confirm.notifications'),
                   Object.values(contactFields(contact)).join(', ') || t('confirm.noNotifications'),

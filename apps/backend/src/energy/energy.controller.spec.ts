@@ -14,6 +14,7 @@ describe('EnergyController (HTTP)', () => {
     getDailyMix: vi.fn().mockResolvedValue({ days: [] }),
     getChargingWindow: vi.fn().mockResolvedValue({ hours: 3 }),
     getForecastTimeline: vi.fn().mockResolvedValue({ intervals: [] }),
+    getWindowShare: vi.fn().mockResolvedValue({ cleanShare: 62 }),
   };
 
   beforeAll(async () => {
@@ -67,6 +68,24 @@ describe('EnergyController (HTTP)', () => {
   it('rejects a missing hours parameter with a single clear message', async () => {
     const response = await request(app.getHttpServer()).get('/energy/charging-window').expect(400);
     expect(response.body.message).toBe('hours is required');
+  });
+
+  it('GET /energy/window-share passes the start and hours as a number', async () => {
+    await request(app.getHttpServer())
+      .get('/energy/window-share?startsAt=2026-12-06T10:30:00%2B01:00&hours=2')
+      .expect(200, { cleanShare: 62 });
+    expect(energy.getWindowShare).toHaveBeenCalledWith('2026-12-06T10:30:00+01:00', 2);
+  });
+
+  it.each([
+    ['startsAt=2026-12-06T10:30:00&hours=2', 'startsAt must be an ISO 8601 date-time with a time zone'],
+    ['hours=2', 'startsAt is required'],
+    ['startsAt=2026-12-06T10:30:00Z&hours=7', 'hours must be at most 6'],
+    ['startsAt=2026-12-06T10:30:00Z', 'hours is required'],
+  ])('rejects /energy/window-share?%s with 400', async (query, message) => {
+    const response = await request(app.getHttpServer()).get(`/energy/window-share?${query}`).expect(400);
+    expect(response.body).toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect(response.body.message).toContain(message);
   });
 
   it('rejects unknown query parameters', async () => {

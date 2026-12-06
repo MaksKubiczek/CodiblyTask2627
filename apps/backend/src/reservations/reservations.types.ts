@@ -2,7 +2,8 @@ import type { ReservationState, ReservationStatus } from './domain/reservation-r
 
 export interface ReservationDto {
   id: string;
-  charger: { id: string; code: string; name: string; city: string };
+  /** The booked charging point (`code` e.g. "LDN-01-2", `number` 2) with the name and city of its station. */
+  charger: { id: string; code: string; number: number; stationCode: string; name: string; city: string };
   startsAt: string;
   endsAt: string;
   hours: number;

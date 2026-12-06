@@ -15,19 +15,28 @@ const OWNER = '6f1c2b0e-4a8d-4e3b-9a51-0c2d7e9f1a23';
 const OTHER_CHARGER = '0d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6';
 const KEY = 'key-1234-abcd';
 
-const charger = {
-  id: '44d69b5e-7f09-4d40-865f-8722aafb0fdf',
+const station = {
+  id: '9a8b7c6d-1111-4222-8333-444455556666',
   code: 'LDN-01',
   name: "King's Cross",
   address: 'York Way',
   city: 'London',
   latitude: 51.5,
   longitude: -0.12,
+  createdAt: NOW,
+};
+
+/** Charging point 2 of the station: the unit a reservation books. */
+const charger = {
+  id: '44d69b5e-7f09-4d40-865f-8722aafb0fdf',
+  stationId: station.id,
+  number: 2,
+  code: 'LDN-01-2',
   powerKw: 150,
   connectorType: 'CCS',
   status: 'AVAILABLE',
   createdAt: NOW,
-  updatedAt: NOW,
+  station,
 };
 
 type Row = ReturnType<typeof row>;
@@ -273,6 +282,23 @@ describe('ReservationsService', () => {
       ]);
       expect(list[2].cancelledAt).toBe(NOW.toISOString());
     });
+
+    it('names the booked charging point and its station', async () => {
+      const { service, reservation } = setup();
+      reservation.findMany.mockResolvedValue([row()]);
+      const [first] = await service.listForOwner(OWNER);
+      expect(first.charger).toEqual({
+        id: charger.id,
+        code: 'LDN-01-2',
+        number: 2,
+        stationCode: 'LDN-01',
+        name: "King's Cross",
+        city: 'London',
+      });
+      expect(reservation.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ include: { charger: { include: { station: true } } } }),
+      );
+    });
   });
 
   describe('cancel', () => {
@@ -458,7 +484,10 @@ describe('ReservationsService', () => {
       await service.create(OWNER, { ...valid, contactEmail: 'a@b.io', contactPhone: '+48600700800' });
       expect(notifications.notify).toHaveBeenCalledWith({
         kind: 'CREATED',
-        reservation: expect.objectContaining({ charger: expect.objectContaining({ code: 'LDN-01' }) }),
+        reservation: expect.objectContaining({
+          // The point and its station, so the email says where exactly to plug in.
+          charger: { code: 'LDN-01-2', name: "King's Cross, point 2", address: 'York Way', city: 'London' },
+        }),
         contact: { email: 'a@b.io', phone: '+48600700800' },
       });
     });

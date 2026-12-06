@@ -217,14 +217,36 @@ forecast answers `422 DATE_OUT_OF_RANGE`.
 
 The clean share of every half-hour slot from the start of today (for charts).
 
-### Chargers
+### `GET /api/energy/window-share?startsAt={ISO, on :00 or :30}&hours={1-6}`
+
+The clean share of one chosen window, e.g. the slot being booked, plus the cleanest window of the same length in the
+next 48 hours for comparison. The start must be on a half hour (`422 START_NOT_ALIGNED` otherwise), so the window is
+made of whole forecast intervals. A window beyond the forecast is not an error: `cleanShare` is `null` and `coverage`
+says how much of the window the forecast covers.
+
+```json
+{
+  "startsAt": "2026-12-06T10:00:00.000Z", "endsAt": "2026-12-06T12:00:00.000Z", "hours": 2,
+  "cleanShare": 61.8,
+  "coverage": { "intervals": 4, "expectedIntervals": 4, "complete": true },
+  "slots": [{ "from": "2026-12-06T10:00:00.000Z", "to": "2026-12-06T10:30:00.000Z", "cleanShare": 58.2 }],
+  "cleanest": { "start": "2026-12-07T02:00:00.000Z", "end": "2026-12-07T04:00:00.000Z", "cleanShare": 74.5 },
+  "dataFetchedAt": "…", "stale": false
+}
+```
+
+### Stations and charging points
+
+A **station** (charging site, "strefa") has several **charging points** ("stanowiska"); a reservation books one
+point. Points are coded `<station>-<number>`, e.g. `LDN-01-2` is point 2 of station `LDN-01`.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/chargers` | All chargers (code, name, address, city, coordinates, power, connector, `status`: `AVAILABLE` / `OUT_OF_SERVICE`) |
-| `GET /api/chargers/availability?startsAt=&hours=` | Which chargers can be booked for that slot: `{ chargerId, code, available, reason: null \| "RESERVED" \| "OUT_OF_SERVICE" }[]`. Used to suggest another charger when one is taken. |
-| `GET /api/chargers/{id}` | One charger |
-| `GET /api/chargers/{id}/occupancy?from=&to=` | Reserved slots in `[from, to)`, default the next 7 days, max 31 days. Owners are not disclosed. |
+| `GET /api/stations` | Stations (code, name, address, city, coordinates) with their points (`id`, `code`, `number`, power, connector, `status`: `AVAILABLE` / `OUT_OF_SERVICE`), ordered by number |
+| `GET /api/chargers` | Every charging point with the data of its station (`stationId`, `stationCode`, `name`, `city`, …) |
+| `GET /api/chargers/availability?startsAt=&hours=` | Which points can be booked for that slot: `{ chargerId, code, stationId, number, available, reason: null \| "RESERVED" \| "OUT_OF_SERVICE" }[]`. Shows free / taken points in the form and suggests another point (same station first) when one is taken. |
+| `GET /api/chargers/{id}` | One charging point |
+| `GET /api/chargers/{id}/occupancy?from=&to=` | Reserved slots of the point in `[from, to)`, default the next 7 days, max 31 days. Owners are not disclosed. |
 
 ```json
 { "chargerId": "…", "from": "…", "to": "…",
@@ -325,13 +347,22 @@ One page with three tabs (the tab is kept in the URL hash, so reload and the bac
    48 hours or one day (today / tomorrow / day after), get the start, end
    and average clean share, highlighted on a 48-hour forecast chart (hover a bar for its value). "Book a charger for
    this time" opens the booking form already filled in.
-2. **Book a charger**: a **map of Great Britain** with the chargers (London has an enlarged inset; click a dot to
-   choose) next to charger cards (power, connector; out-of-service ones are greyed out). **"Nearest to me"** asks the
-   browser for the location, sorts the cards by distance and selects the nearest available charger. Then a booking
-   form (the start is a day plus a list of half hours, so an invalid time cannot be picked) with optional **email / phone for notifications** (checked as you type them, remembered on this device only
+2. **Book a charger**, in three steps:
+   1. **station**: a **map of Great Britain** with the stations (London has an enlarged inset; click a dot to
+      choose) next to station cards (number of points and how many work, top power, connectors; a station with no
+      working point is greyed out). **"Nearest to me"** asks the browser for the location, sorts the cards by
+      distance and selects the nearest station that can be booked;
+   2. **charging point** of that station: power, connector and whether it is free or taken at the chosen time; a
+      free point is preselected, one out of service cannot be chosen;
+   3. **time**: a booking form (the start is a day plus a list of half hours, so an invalid time cannot be picked) with optional **email / phone for notifications** (checked as you type them, remembered on this device only
    if you tick it) and a **week calendar** of the selected charger showing booked slots, your own bookings and the
    current selection. Clicking a free hour sets the start. Weeks can be browsed up to the 30-day booking limit.
-   **Copy link** shares the form as it is: `#/reserve?charger=LDN-01&start=…&hours=3` opens it filled in.
+   Under the time fields, **clean energy in this window**: the forecast clean share of exactly the chosen slot, the
+   energy at the point's full power (e.g. 150 kW × 2 h = up to 300 kWh, about 186 kWh of it clean), and, when a
+   noticeably cleaner window of the same length exists in the next 48 hours, a one-click "Use this time". The
+   confirmation dialog repeats the share.
+   **Copy link** shares the form as it is: `#/reserve?charger=LDN-01-2&start=…&hours=3` opens it filled in (an
+   older link with a station code, `charger=LDN-01`, selects the station and a free point).
 3. **My reservations**: upcoming and history, state badges, contact details, **change** (opens the booking form in
    edit mode: pick another time or charger, the reservation's own slot does not block it), cancel with confirmation,
    export to calendar (`.ics` with a 30-minute reminder) and CSV.
@@ -384,8 +415,15 @@ the user gets instant feedback; the backend stays the source of truth.
   the client. It keeps the app simple (the task does not require authentication) and can later be replaced by a real user id.
 - **Neon pooled vs direct connection:** the app uses the pooled endpoint; Prisma migrations use the direct one, because
   they rely on advisory locks that connection poolers do not support reliably.
-- **Sample chargers in the UK** (London, Manchester, Edinburgh, Bristol), matching the UK energy data: five available and one out of service (to show how the app handles it). The seed is
-  idempotent (upsert by code), so it is safe to run on every deploy.
+- **Stations and charging points.** `stations` holds the site (name, address, location), `chargers` its points
+  (number, power, connector, status), unique on (station, number). A reservation books a point, so the existing
+  exclusion constraint on `reservations.charger_id` already means "one booking per point at a time", while different
+  points of one station can be booked for the same time. The migration is **data-preserving**: every existing charger
+  becomes point 1 of its own station with the code `<old code>-1`, so existing reservations keep their point and slot.
+- **Sample stations in the UK** (London, Manchester, Edinburgh, Bristol), matching the UK energy data: six stations with
+  four or five points each (25 in total), one point out of service at King's Cross and one whole station under
+  maintenance (to show how the app handles both). The seed is idempotent (upsert by code), so it is safe to run on
+  every deploy.
 
 ### Energy mix and charging window
 
@@ -407,6 +445,12 @@ the user gets instant feedback; the backend stays the source of truth.
   - if the API is down, the last forecast of the same day is served with `stale: true`; only without any data the API
     answers 503;
   - malformed entries in the upstream response are skipped instead of failing the whole request.
+- **Clean share of a booked window.** `GET /api/energy/window-share` averages the half-hour intervals of the window
+  with equal weights. That is exact only because reservations start on a half hour (see "Why 30 minutes, not 15"):
+  the window is always made of whole forecast intervals. Intervals the forecast does not cover are left out and
+  reported in `coverage`, a gap is skipped rather than guessed, and a window beyond the forecast (about two days)
+  gets `null` instead of a made-up number. The UI shows the energy figures at the point's full power as an upper
+  bound and says that a car often charges slower.
 - **Errors with stable codes** let the frontend (and a mobile app) show clear, translated messages.
 
 ### Frontend
@@ -545,6 +589,8 @@ database).
 | Energy service | Behaviour when the outside world misbehaves | cache TTL, one request for concurrent callers, stale fallback, 503 without data, no stale data after the UK day changes |
 | Reservation rules | Decide what a user may book or cancel | 1–6 h, past by one minute, exactly now, half-hour alignment (:15 / :45 rejected), 30-day limit, derived state at boundaries, cancelling finished / cancelled reservations |
 | Reservation and charger services (mocked Prisma) | Every branch of the workflow, incl. database errors that are hard to provoke on purpose | lock taken before insert / move, out-of-service and vanished charger, exclusion violation → `SLOT_TAKEN` with conflicts (own reservation excluded on a change), FK → 404, unexpected errors not hidden, idempotent replay (also after the start passed), key reused for another charger / start / duration → 422, losing a concurrent duplicate returns the winner, unchanged change writes nothing, row changed between read and write → 409, concurrent cancels notify once, notification failure or hang never affects the booking, availability reasons, occupancy range limits |
+| Stations and charging points | Two drivers at one station must not block each other, one point never twice | stations with points in order, flat point list with its station, availability per point (a booking blocks only its own point, the station is given for suggestions), reservation names the point and its station, the email names the point; e2e on PostgreSQL: points numbered from 1 and coded `<station>-<number>`, **two points of one station booked for the same time, the same point refused** |
+| Clean share of a window | A wrong number would mislead the driver choosing when to charge | equal-weight average of whole half-hour intervals, start on :30, half-open ends, part of the window beyond the forecast, none at all → `null`, a gap skipped, duplicate interval counted once, non-30-minute intervals ignored, start on :15 / :45 refused; service: share + cleanest window, offset in the start, 422 off the grid without calling the API, shared cache; HTTP: validation of `startsAt` and `hours` |
 | Shared validators | Wrong dates must not get in, valid ones must | `+05:45` offsets, 29 February only in leap years, impossible days and hours, missing time zone, Postgres error shapes of the driver adapter |
 | HTTP layer | The contract clients rely on | `hours`, `startsAt`, `chargerId` validation (missing, wrong type, no time zone, impossible date, unknown fields), `X-Client-Id` required, precise error messages |
 | API response mapping | Upstream data may be malformed | malformed entries skipped, missing `data` rejected |
@@ -555,7 +601,7 @@ database).
 | Contact and change (HTTP + e2e) | Bad data must not get in; a change must not lose a booking | email/phone normalised and rejected with precise messages, contact not accepted on a change, change to an overlapping-own slot, to another charger, onto a taken slot (stays unchanged), out-of-service charger, someone else's, cancelled → `RESERVATION_NOT_EDITABLE` |
 | Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping, reminder and only active bookings, client-side booking rules, URL parameters (round trip, invalid values dropped), contact checks and normalisation, great-circle distances and the map projection |
 | Frontend API client | Every screen relies on it | `X-Client-Id` sent and kept, `Idempotency-Key` sent, read retried once on 503, booking never retried, timeout, request id kept, error body → `ApiError` with code and details, network error, non-JSON error page |
-| Frontend components | What the user actually sees, tested through roles and text like a user | cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, nothing sent before confirming, booking summary in the dialog, "Go back" sends nothing, cancel dialog with details and the focus on "Keep it", Escape / "Keep it" cancel nothing, ongoing-cancel warning, out-of-date list refreshed with an explanation, unchanged edit cannot be saved, chosen charger out of service not swapped, dialog focus trap / Escape / click outside / no dismiss while pending, empty state, contact sent normalised and remembered on request, invalid phone stopped before sending, charger filled in from a shared link, change sent as PATCH without blocking its own slot, a reservation that can no longer be changed, map click selects (not an out-of-service charger), "nearest to me" sorts and selects, denied location explained |
+| Frontend components | What the user actually sees, tested through roles and text like a user | station cards (points, working points, top power, connectors), a station with no working point not selectable, points with power / connector / free / taken / out of service, a free point preselected, the exact point the user or a link picked is booked, an older station link, a broken chosen point not swapped, alternatives from the same station first, clean share of the window with the energy estimate, a cleaner window suggested only when ≥ 5 points better and moved to in one click, partial / missing forecast, the share in the confirmation, an answer for an old window never shown, cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, nothing sent before confirming, booking summary in the dialog, "Go back" sends nothing, cancel dialog with details and the focus on "Keep it", Escape / "Keep it" cancel nothing, ongoing-cancel warning, out-of-date list refreshed with an explanation, unchanged edit cannot be saved, chosen charger out of service not swapped, dialog focus trap / Escape / click outside / no dismiss while pending, empty state, contact sent normalised and remembered on request, invalid phone stopped before sending, charger filled in from a shared link, change sent as PATCH without blocking its own slot, a reservation that can no longer be changed, map click selects (not an out-of-service charger), "nearest to me" sorts and selects, denied location explained |
 | Translations | A missing Polish text or placeholder would show up as a bug | every key translated, same placeholders in both languages, locale number formats |
 
 The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids ~20 days ahead and
@@ -605,6 +651,12 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Charging points and the clean share of a booking.** Stations now have several charging points (4–5 in the seed)
+  and a reservation books one point: a data-preserving migration turns every existing charger into point 1 of its own
+  station. `GET /api/stations`; availability, occupancy and reservations per point. The booking form goes station →
+  point (free / taken at the chosen time) → time, and shows the forecast clean share of exactly the chosen window
+  (`GET /api/energy/window-share`), the energy at the point's full power and a cleaner window to switch to.
 
 - **Half-hour starts.** Reservations start on :00 or :30 (was every 15 minutes), matching the half-hourly forecast so
   the clean share of a reservation can be computed exactly; the picker lists 48 times; older 15-minute reservations

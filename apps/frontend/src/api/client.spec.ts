@@ -38,7 +38,7 @@ describe('api client', () => {
 
   it('reports a network failure as NETWORK_ERROR', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
-    await expect(api.getChargers()).rejects.toMatchObject({ code: 'NETWORK_ERROR', status: 0 });
+    await expect(api.getStations()).rejects.toMatchObject({ code: 'NETWORK_ERROR', status: 0 });
   });
 
   it('sends the idempotency key of a booking', async () => {
@@ -52,7 +52,7 @@ describe('api client', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('', { status: 503 }))
       .mockResolvedValueOnce(new Response(JSON.stringify([]), { status: 200 }));
-    await expect(api.getChargers()).resolves.toEqual([]);
+    await expect(api.getStations()).resolves.toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -77,6 +77,6 @@ describe('api client', () => {
 
   it('handles an error response without a JSON body', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Bad Gateway', { status: 502 }));
-    await expect(api.getChargers()).rejects.toMatchObject({ code: 'UNKNOWN_ERROR', status: 502 });
+    await expect(api.getStations()).rejects.toMatchObject({ code: 'UNKNOWN_ERROR', status: 502 });
   });
 });

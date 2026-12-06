@@ -7,7 +7,7 @@ import {
   PG_UNIQUE_VIOLATION,
   postgresErrorCode,
 } from '../common/postgres-errors.js';
-import type { Charger, ChargerStatus, Prisma, Reservation } from '../generated/prisma/client.js';
+import type { Charger, ChargerStatus, Prisma, Reservation, Station } from '../generated/prisma/client.js';
 import type { NoticeKind } from '../notifications/notification-content.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -23,7 +23,8 @@ import type { RescheduleReservationDto } from './dto/reschedule-reservation.dto.
 import type { ReservationDto } from './reservations.types.js';
 
 const HOUR_MS = 60 * 60 * 1000;
-const withCharger = { charger: true } as const;
+const withCharger = { charger: { include: { station: true } } } as const;
+type ReservationRow = Reservation & { charger: Charger & { station: Station } };
 
 export interface CreateResult {
   reservation: ReservationDto;
@@ -235,7 +236,7 @@ export class ReservationsService {
   }
 
   /** Best effort, not awaited: a notification must never fail or slow down the booking. */
-  private notify(kind: NoticeKind, reservation: Reservation & { charger: Charger }): void {
+  private notify(kind: NoticeKind, reservation: ReservationRow): void {
     if (!reservation.contactEmail && !reservation.contactPhone) return;
     void this.notifications.notify({
       kind,
@@ -243,7 +244,12 @@ export class ReservationsService {
         id: reservation.id,
         startsAt: reservation.startsAt,
         endsAt: reservation.endsAt,
-        charger: reservation.charger,
+        charger: {
+          code: reservation.charger.code,
+          name: `${reservation.charger.station.name}, point ${reservation.charger.number}`,
+          address: reservation.charger.station.address,
+          city: reservation.charger.station.city,
+        },
       },
       contact: { email: reservation.contactEmail, phone: reservation.contactPhone },
     });
@@ -265,16 +271,23 @@ export class ReservationsService {
     return apiError(
       HttpStatus.CONFLICT,
       'SLOT_TAKEN',
-      'This charger is already reserved for part of the selected time. Choose another time or charger.',
+      'This charging point is already reserved for part of the selected time. Choose another time or point.',
       { conflicts: conflicts.map((c) => ({ startsAt: c.startsAt.toISOString(), endsAt: c.endsAt.toISOString() })) },
     );
   }
 
-  private toDto(reservation: Reservation & { charger: Charger }, now: Date): ReservationDto {
+  private toDto(reservation: ReservationRow, now: Date): ReservationDto {
     const { charger } = reservation;
     return {
       id: reservation.id,
-      charger: { id: charger.id, code: charger.code, name: charger.name, city: charger.city },
+      charger: {
+        id: charger.id,
+        code: charger.code,
+        number: charger.number,
+        stationCode: charger.station.code,
+        name: charger.station.name,
+        city: charger.station.city,
+      },
       startsAt: reservation.startsAt.toISOString(),
       endsAt: reservation.endsAt.toISOString(),
       hours: (reservation.endsAt.getTime() - reservation.startsAt.getTime()) / HOUR_MS,

@@ -5,26 +5,35 @@ import { ChargersService } from './chargers.service.js';
 const NOW = new Date('2026-12-04T09:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;
 
-const charger = (id: string, code: string, status = 'AVAILABLE') => ({
-  id,
+const station = (code: string) => ({
+  id: `station-${code}`,
   code,
-  name: `Charger ${code}`,
+  name: `Station ${code}`,
   address: 'Street 1',
   city: 'London',
   latitude: 51.5,
   longitude: -0.12,
+  createdAt: NOW,
+});
+
+/** A charging point; `id` doubles as a readable label in the assertions. */
+const point = (id: string, number: number, status = 'AVAILABLE', stationCode = 'LDN-01') => ({
+  id,
+  stationId: `station-${stationCode}`,
+  number,
+  code: `${stationCode}-${number}`,
   powerKw: 50,
   connectorType: 'CCS',
   status,
   createdAt: NOW,
-  updatedAt: NOW,
 });
 
 function setup() {
   const prisma = {
+    station: { findMany: vi.fn().mockResolvedValue([]) },
     charger: {
       findMany: vi.fn().mockResolvedValue([]),
-      findUnique: vi.fn().mockResolvedValue(charger('c1', 'LDN-01')),
+      findUnique: vi.fn().mockResolvedValue({ ...point('c1', 1), station: station('LDN-01') }),
     },
     reservation: { findMany: vi.fn().mockResolvedValue([]) },
   };
@@ -42,29 +51,72 @@ async function errorOf(call: Promise<unknown>) {
 }
 
 describe('ChargersService', () => {
-  it('lists chargers by city and code without internal fields', async () => {
-    const { service, prisma } = setup();
-    prisma.charger.findMany.mockResolvedValue([charger('c1', 'LDN-01')]);
-    const list = await service.list();
-    expect(prisma.charger.findMany).toHaveBeenCalledWith({ orderBy: [{ city: 'asc' }, { code: 'asc' }] });
-    expect(list[0]).not.toHaveProperty('createdAt');
-    expect(list[0]).toMatchObject({ id: 'c1', code: 'LDN-01', status: 'AVAILABLE' });
+  describe('stations', () => {
+    it('lists stations with their charging points in order, without internal fields', async () => {
+      const { service, prisma } = setup();
+      prisma.station.findMany.mockResolvedValue([
+        { ...station('LDN-01'), chargers: [point('p1', 1), point('p2', 2, 'OUT_OF_SERVICE')] },
+      ]);
+
+      const [first] = await service.stations();
+
+      expect(prisma.station.findMany).toHaveBeenCalledWith({
+        orderBy: [{ city: 'asc' }, { code: 'asc' }],
+        include: { chargers: { orderBy: { number: 'asc' } } },
+      });
+      expect(first).toEqual({
+        id: 'station-LDN-01',
+        code: 'LDN-01',
+        name: 'Station LDN-01',
+        address: 'Street 1',
+        city: 'London',
+        latitude: 51.5,
+        longitude: -0.12,
+        chargers: [
+          { id: 'p1', code: 'LDN-01-1', number: 1, powerKw: 50, connectorType: 'CCS', status: 'AVAILABLE' },
+          { id: 'p2', code: 'LDN-01-2', number: 2, powerKw: 50, connectorType: 'CCS', status: 'OUT_OF_SERVICE' },
+        ],
+      });
+    });
   });
 
-  it('answers 404 CHARGER_NOT_FOUND for an unknown charger', async () => {
+  it('lists every charging point with the data of its station', async () => {
+    const { service, prisma } = setup();
+    prisma.charger.findMany.mockResolvedValue([{ ...point('p3', 3), station: station('LDN-01') }]);
+
+    const [first] = await service.list();
+
+    expect(prisma.charger.findMany).toHaveBeenCalledWith({
+      orderBy: [{ station: { city: 'asc' } }, { station: { code: 'asc' } }, { number: 'asc' }],
+      include: { station: true },
+    });
+    expect(first).toMatchObject({
+      id: 'p3',
+      code: 'LDN-01-3',
+      number: 3,
+      stationId: 'station-LDN-01',
+      stationCode: 'LDN-01',
+      name: 'Station LDN-01',
+      city: 'London',
+    });
+    expect(first).not.toHaveProperty('createdAt');
+    expect(first).not.toHaveProperty('station');
+  });
+
+  it('answers 404 CHARGER_NOT_FOUND for an unknown charging point', async () => {
     const { service, prisma } = setup();
     prisma.charger.findUnique.mockResolvedValue(null);
     expect(await errorOf(service.get('nope'))).toMatchObject({ status: 404, code: 'CHARGER_NOT_FOUND' });
   });
 
   describe('availability', () => {
-    it('gives each charger a reason it cannot be booked, if any', async () => {
+    it('gives each charging point a reason it cannot be booked, if any', async () => {
       const { service, prisma } = setup();
       prisma.charger.findMany.mockResolvedValue([
-        charger('free', 'A'),
-        charger('busy', 'B'),
-        charger('broken', 'C', 'OUT_OF_SERVICE'),
-        charger('both', 'D', 'OUT_OF_SERVICE'),
+        point('free', 1),
+        point('busy', 2),
+        point('broken', 3, 'OUT_OF_SERVICE'),
+        point('both', 4, 'OUT_OF_SERVICE'),
       ]);
       prisma.reservation.findMany.mockResolvedValue([{ chargerId: 'busy' }, { chargerId: 'both' }]);
 
@@ -72,13 +124,23 @@ describe('ChargersService', () => {
 
       expect(result.startsAt).toBe('2026-12-05T09:00:00.000Z');
       expect(result.endsAt).toBe('2026-12-05T12:00:00.000Z');
-      expect(result.chargers.map((c) => [c.chargerId, c.available, c.reason])).toEqual([
-        ['free', true, null],
-        ['busy', false, 'RESERVED'],
-        ['broken', false, 'OUT_OF_SERVICE'],
-        // Out of service wins: a reservation does not make a broken charger usable.
-        ['both', false, 'OUT_OF_SERVICE'],
+      expect(result.chargers.map((c) => [c.chargerId, c.number, c.available, c.reason])).toEqual([
+        ['free', 1, true, null],
+        ['busy', 2, false, 'RESERVED'],
+        ['broken', 3, false, 'OUT_OF_SERVICE'],
+        // Out of service wins: a reservation does not make a broken point usable.
+        ['both', 4, false, 'OUT_OF_SERVICE'],
       ]);
+      // The station is given, so the UI can suggest another point of the same station first.
+      expect(result.chargers[0].stationId).toBe('station-LDN-01');
+    });
+
+    it('treats points of one station independently: a booking blocks only its own point', async () => {
+      const { service, prisma } = setup();
+      prisma.charger.findMany.mockResolvedValue([point('p1', 1), point('p2', 2), point('p3', 3)]);
+      prisma.reservation.findMany.mockResolvedValue([{ chargerId: 'p2' }]);
+      const result = await service.availability('2026-12-05T10:00:00Z', 1);
+      expect(result.chargers.filter((c) => c.available).map((c) => c.chargerId)).toEqual(['p1', 'p3']);
     });
 
     it('counts only active reservations overlapping the slot (cancelled ones and touching ends do not block)', async () => {
@@ -104,7 +166,7 @@ describe('ChargersService', () => {
       expect(result.to).toBe(new Date(NOW.getTime() + 7 * DAY).toISOString());
     });
 
-    it('lists active reservations overlapping the range, in order', async () => {
+    it('lists active reservations of that point overlapping the range, in order', async () => {
       const { service, prisma } = setup();
       prisma.reservation.findMany.mockResolvedValue([
         { startsAt: new Date('2026-12-05T10:00:00Z'), endsAt: new Date('2026-12-05T12:00:00Z') },
@@ -147,7 +209,7 @@ describe('ChargersService', () => {
       });
     });
 
-    it('answers 404 for an unknown charger', async () => {
+    it('answers 404 for an unknown charging point', async () => {
       const { service, prisma } = setup();
       prisma.charger.findUnique.mockResolvedValue(null);
       expect(await errorOf(service.occupancy('nope'))).toMatchObject({ status: 404, code: 'CHARGER_NOT_FOUND' });

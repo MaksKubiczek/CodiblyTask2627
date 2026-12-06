@@ -3,10 +3,17 @@ import { apiError } from '../common/api-error.js';
 import { CLOCK, type Clock } from '../common/clock.js';
 import { CarbonIntensityClient, UpstreamUnavailableError } from './carbon-intensity.client.js';
 import { findCleanestWindow } from './domain/charging-window.js';
+import { windowCleanShare } from './domain/window-share.js';
 import { cleanestDay, summarizeDailyMix } from './domain/daily-mix.js';
-import { CLEAN_FUELS, cleanShare, HOUR_MS, roundShare, type GenerationInterval } from './domain/generation.js';
+import { CLEAN_FUELS, cleanShare, HOUR_MS, roundShare, SLOT_MS, type GenerationInterval } from './domain/generation.js';
 import { addDays, ceilToSlot, startOfUkDay, UK_TIME_ZONE, ukDateKey } from './domain/uk-time.js';
-import type { ChargingWindowResponse, EnergyMixResponse, ForecastResponse, SlotDto } from './energy.types.js';
+import type {
+  ChargingWindowResponse,
+  EnergyMixResponse,
+  ForecastResponse,
+  SlotDto,
+  WindowShareResponse,
+} from './energy.types.js';
 
 /** Days shown in the energy mix: today, tomorrow, the day after tomorrow. */
 const MIX_DAYS = 3;
@@ -96,6 +103,48 @@ export class EnergyService {
       cleanShare: roundShare(window.cleanShare),
       slots: window.slots.map(toSlotDto),
       searchRange: { from: notBefore.toISOString(), to: notAfter.toISOString() },
+      ...freshness(snapshot, stale),
+    };
+  }
+
+  /**
+   * Clean share of the window [startsAt, startsAt + hours), e.g. the slot being booked, with
+   * the cleanest window of the same length for comparison. A window beyond the forecast is not
+   * an error: its share is null, so the booking form can say the forecast is not out yet.
+   */
+  async getWindowShare(startsAtIso: string, hours: number): Promise<WindowShareResponse> {
+    const startsAt = new Date(startsAtIso);
+    if (startsAt.getTime() % SLOT_MS !== 0) {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'START_NOT_ALIGNED',
+        'The window must start on a 30-minute boundary (e.g. 10:00, 10:30), like the forecast intervals.',
+      );
+    }
+    const { snapshot, stale } = await this.getForecast();
+    const share = windowCleanShare(snapshot.intervals, startsAt, hours);
+    const earliest = ceilToSlot(this.clock.now());
+    const cleanest = findCleanestWindow(snapshot.intervals, hours, {
+      notBefore: earliest,
+      notAfter: new Date(earliest.getTime() + WINDOW_SEARCH_HORIZON_MS),
+    });
+
+    return {
+      startsAt: share.start.toISOString(),
+      endsAt: share.end.toISOString(),
+      hours,
+      cleanShare: share.cleanShare === null ? null : roundShare(share.cleanShare),
+      coverage: {
+        intervals: share.slots.length,
+        expectedIntervals: share.expectedSlots,
+        complete: share.slots.length === share.expectedSlots,
+      },
+      slots: share.slots.map(toSlotDto),
+      cleanest: cleanest && {
+        start: cleanest.start.toISOString(),
+        end: cleanest.end.toISOString(),
+        cleanShare: roundShare(cleanest.cleanShare),
+      },
       ...freshness(snapshot, stale),
     };
   }

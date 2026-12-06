@@ -6,7 +6,7 @@ import { ReservationsPage } from './ReservationsPage';
 
 const base: Reservation = {
   id: 'r1',
-  charger: { id: 'c1', code: 'LDN-01', name: "King's Cross", city: 'London' },
+  charger: { id: 'c1', code: 'LDN-01-2', number: 2, stationCode: 'LDN-01', name: "King's Cross", city: 'London' },
   startsAt: '2026-12-05T04:00:00.000Z',
   endsAt: '2026-12-05T07:00:00.000Z',
   hours: 3,
@@ -42,7 +42,7 @@ describe('ReservationsPage', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Cancel' }));
     const dialog = screen.getByRole('alertdialog', { name: 'Cancel this reservation?' });
-    expect(dialog).toHaveTextContent("LDN-01 King's Cross, London");
+    expect(dialog).toHaveTextContent("King's Cross · Point 2, London");
     expect(dialog).toHaveTextContent('Sat 5 Dec, 04:00 – 07:00');
     // The safe choice has the focus: Enter does not cancel by accident.
     expect(screen.getByRole('button', { name: 'Keep it' })).toHaveFocus();

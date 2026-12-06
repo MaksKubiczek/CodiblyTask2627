@@ -44,6 +44,26 @@ export interface ChargingWindowResponse extends DataFreshness {
   searchRange: { from: string; to: string };
 }
 
+/** Clean-energy share of a chosen charging window (e.g. the slot being booked). */
+export interface WindowShareResponse extends DataFreshness {
+  startsAt: string;
+  endsAt: string;
+  hours: number;
+  /**
+   * Average clean share (%) over the part of the window the forecast covers; null when the
+   * window is beyond the forecast (about two days ahead).
+   */
+  cleanShare: number | null;
+  /** How many of the window's half-hour intervals the share is based on. */
+  coverage: { intervals: number; expectedIntervals: number; complete: boolean };
+  slots: SlotDto[];
+  /**
+   * The cleanest window of the same length in the next 48 hours, for comparison; null when
+   * the forecast has none.
+   */
+  cleanest: { start: string; end: string; cleanShare: number } | null;
+}
+
 export interface ForecastResponse extends DataFreshness {
   timezone: string;
   intervals: SlotDto[];

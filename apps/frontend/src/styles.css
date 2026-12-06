@@ -1224,3 +1224,99 @@ a {
     animation: none;
   }
 }
+
+/* ---------- Charging points of a station ---------- */
+.point-picker {
+  border: 0;
+  padding: 0;
+  margin: 20px 0 0;
+}
+.point-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.point-card {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.point-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.point-card:hover {
+  border-color: var(--accent);
+}
+.point-card.is-selected {
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+}
+.point-card:has(input:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.point-card.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.point-card.is-disabled:hover {
+  border-color: var(--border);
+}
+.point-number {
+  font-weight: 700;
+}
+.point-state {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.point-state-free {
+  color: var(--accent);
+}
+.point-state-taken {
+  color: var(--warning-text);
+}
+.point-state-outOfService {
+  color: var(--danger);
+}
+
+/* ---------- Clean energy of the booked window ---------- */
+.clean-share {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.clean-share-title {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.clean-share p {
+  margin: 0;
+}
+.clean-share-value strong {
+  font-size: 1.5rem;
+  color: var(--accent-strong);
+}
+.meter {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.clean-share-better {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

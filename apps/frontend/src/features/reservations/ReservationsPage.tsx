@@ -53,7 +53,8 @@ function ReservationRow({ reservation, onCancelled, onStale, onChange }: RowProp
           {formatDateTime(reservation.startsAt)} – {formatTime(reservation.endsAt)}
         </strong>
         <span>
-          <span className="charger-code">{reservation.charger.code}</span> {reservation.charger.name}, {reservation.charger.city}
+          <span className="charger-code">{reservation.charger.code}</span> {reservation.charger.name} ·{' '}
+          {t('station.point', { number: reservation.charger.number })}, {reservation.charger.city}
         </span>
         <span className="muted">{t('common.hours', { count: reservation.hours })}</span>
         {(reservation.contact?.email || reservation.contact?.phone) && (
@@ -98,7 +99,10 @@ function ReservationRow({ reservation, onCancelled, onStale, onChange }: RowProp
       >
         <DialogDetails
           rows={[
-            [t('confirm.charger'), `${reservation.charger.code} ${reservation.charger.name}, ${reservation.charger.city}`],
+            [
+              t('confirm.charger'),
+              `${reservation.charger.name} · ${t('station.point', { number: reservation.charger.number })}, ${reservation.charger.city}`,
+            ],
             [t('confirm.when'), `${formatDateTime(reservation.startsAt)} – ${formatTime(reservation.endsAt)}`],
           ]}
         />

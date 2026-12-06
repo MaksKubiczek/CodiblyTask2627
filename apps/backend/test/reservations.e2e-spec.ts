@@ -161,6 +161,40 @@ describe('Reservations (e2e)', () => {
     expect(byId.get(outOfService)).toMatchObject({ available: false, reason: 'OUT_OF_SERVICE' });
   });
 
+  describe('stations with several charging points', () => {
+    type Station = { id: string; code: string; chargers: { id: string; code: string; number: number; status: string }[] };
+    let station: Station;
+
+    beforeAll(async () => {
+      const response = await request(app.getHttpServer()).get('/api/stations').expect(200);
+      // A working station with at least two bookable points.
+      station = response.body.find(
+        (s: Station) => s.chargers.filter((c) => c.status === 'AVAILABLE').length >= 2,
+      );
+      expect(station).toBeDefined();
+    });
+
+    it('lists stations with their points numbered from 1, coded "<station>-<number>"', () => {
+      expect(station.chargers.map((c) => c.number)).toEqual(station.chargers.map((_, i) => i + 1));
+      for (const point of station.chargers) expect(point.code).toBe(`${station.code}-${point.number}`);
+    });
+
+    it('lets two drivers book two points of one station for the same time, but not the same point', async () => {
+      const [first, second] = station.chargers.filter((c) => c.status === 'AVAILABLE');
+      const one = await book(alice, first.id, at(60), 2).expect(201);
+      expect(one.body.charger).toMatchObject({ number: first.number, stationCode: station.code });
+      await book(bob, second.id, at(60), 2).expect(201);
+      const clash = await book(bob, first.id, at(61), 1).expect(409);
+      expect(clash.body.code).toBe('SLOT_TAKEN');
+    });
+
+    it('gives every point with its station in the flat list', async () => {
+      const response = await request(app.getHttpServer()).get('/api/chargers').expect(200);
+      const point = response.body.find((c: { id: string }) => c.id === station.chargers[0].id);
+      expect(point).toMatchObject({ stationId: station.id, stationCode: station.code, number: 1 });
+    });
+  });
+
   it('answers errors in one format with a request id', async () => {
     const response = await request(app.getHttpServer())
       .post('/api/reservations')

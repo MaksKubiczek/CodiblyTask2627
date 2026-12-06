@@ -1,9 +1,19 @@
 import { screen, within } from '@testing-library/react';
-import type { Charger } from '../../api/types';
+import type { ChargingPoint, Station } from '../../api/types';
 import { renderWithI18n } from '../../test/render';
-import { ChargerPicker } from './ChargerPicker';
+import { StationPicker } from './StationPicker';
 
-const charger = (code: string, latitude: number, longitude: number, status: Charger['status'] = 'AVAILABLE'): Charger => ({
+const point = (number: number, overrides: Partial<ChargingPoint> = {}): ChargingPoint => ({
+  id: `p${number}`,
+  code: `X-${number}`,
+  number,
+  powerKw: 50,
+  connectorType: 'CCS',
+  status: 'AVAILABLE',
+  ...overrides,
+});
+
+const station = (code: string, latitude: number, longitude: number, chargers: ChargingPoint[] = [point(1), point(2)]): Station => ({
   id: code,
   code,
   name: code,
@@ -11,16 +21,19 @@ const charger = (code: string, latitude: number, longitude: number, status: Char
   city: 'City',
   latitude,
   longitude,
-  powerKw: 50,
-  connectorType: 'CCS',
-  status,
+  chargers,
 });
 
-const chargers = [
-  charger('LDN-01', 51.5355, -0.1243),
-  charger('LDN-03', 51.5049, -0.0195, 'OUT_OF_SERVICE'),
-  charger('MAN-01', 53.4775, -2.2309),
-  charger('EDI-01', 55.952, -3.1893),
+const stations = [
+  station('LDN-01', 51.5355, -0.1243, [
+    point(1, { powerKw: 150 }),
+    point(2, { powerKw: 50, connectorType: 'CHADEMO' }),
+    point(3, { powerKw: 22, connectorType: 'TYPE2', status: 'OUT_OF_SERVICE' }),
+  ]),
+  // Every point out of service: the station cannot be chosen.
+  station('LDN-03', 51.5049, -0.0195, [point(1, { status: 'OUT_OF_SERVICE' }), point(2, { status: 'OUT_OF_SERVICE' })]),
+  station('MAN-01', 53.4775, -2.2309),
+  station('EDI-01', 55.952, -3.1893),
 ];
 
 function mockGeolocation(result: { latitude: number; longitude: number } | { code: number }) {
@@ -32,10 +45,21 @@ function mockGeolocation(result: { latitude: number; longitude: number } | { cod
   return getCurrentPosition;
 }
 
-describe('ChargerPicker', () => {
-  it('draws every charger on the map and selects one with a click', async () => {
+describe('StationPicker', () => {
+  it('summarises each station: points, working points, top power and connectors', () => {
+    renderWithI18n(<StationPicker stations={stations} selectedId={undefined} onSelect={vi.fn()} />);
+    const [ldn01, ldn03] = screen.getAllByRole('radio').map((radio) => radio.closest('label')!);
+    expect(ldn01).toHaveTextContent('Points: 3 (2 working)');
+    expect(ldn01).toHaveTextContent('up to 150 kW');
+    expect(ldn01).toHaveTextContent('CCS · CHAdeMO · Type 2');
+    expect(within(ldn03).getByText('Out of service')).toBeInTheDocument();
+    expect(within(ldn03).getByRole('radio')).toBeDisabled();
+    expect(screen.getAllByRole('radio')[2].closest('label')).toHaveTextContent('Points: 2');
+  });
+
+  it('draws every station on the map and selects one with a click', async () => {
     const onSelect = vi.fn();
-    const { user, container } = renderWithI18n(<ChargerPicker chargers={chargers} selectedId="LDN-01" onSelect={onSelect} />);
+    const { user, container } = renderWithI18n(<StationPicker stations={stations} selectedId="LDN-01" onSelect={onSelect} />);
 
     expect(container.querySelectorAll('.map-charger')).toHaveLength(4);
     expect(container.querySelector('[data-code="LDN-01"]')).toHaveClass('is-selected');
@@ -46,11 +70,11 @@ describe('ChargerPicker', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  it('sorts chargers by distance and selects the nearest available one', async () => {
+  it('sorts stations by distance and selects the nearest one that can be booked', async () => {
     // Near Canary Wharf: LDN-03 is the closest but out of service.
     mockGeolocation({ latitude: 51.505, longitude: -0.02 });
     const onSelect = vi.fn();
-    const { user } = renderWithI18n(<ChargerPicker chargers={chargers} selectedId={undefined} onSelect={onSelect} />);
+    const { user } = renderWithI18n(<StationPicker stations={stations} selectedId={undefined} onSelect={onSelect} />);
 
     await user.click(screen.getByRole('button', { name: /Nearest to me/ }));
 
@@ -64,7 +88,7 @@ describe('ChargerPicker', () => {
   it('explains a denied location request and keeps the order', async () => {
     mockGeolocation({ code: 1 });
     const onSelect = vi.fn();
-    const { user } = renderWithI18n(<ChargerPicker chargers={chargers} selectedId={undefined} onSelect={onSelect} />);
+    const { user } = renderWithI18n(<StationPicker stations={stations} selectedId={undefined} onSelect={onSelect} />);
 
     await user.click(screen.getByRole('button', { name: /Nearest to me/ }));
 
