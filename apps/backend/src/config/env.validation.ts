@@ -11,9 +11,11 @@ export interface EnvironmentVariables {
   CARBON_INTENSITY_API_URL: string;
   /** Public URL of the frontend, used in links in emails. Default: the first CORS origin. */
   APP_URL: string;
-  /** Resend API key; without it emails are only logged. */
+  /** Brevo API key; used before Resend. Without either key emails are only logged. */
+  BREVO_API_KEY: string | undefined;
+  /** Resend API key (without a verified domain it delivers only to the account owner). */
   RESEND_API_KEY: string | undefined;
-  /** Sender of emails, e.g. "Clean Charge <bookings@example.com>" (a domain verified in Resend). */
+  /** Sender of emails, e.g. "Clean Charge <bookings@example.com>": a sender verified in Brevo, or a domain verified in Resend. */
   MAIL_FROM: string;
 }
 
@@ -58,6 +60,16 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     errors.push('RESEND_API_KEY must be a Resend API key (re_...)');
   }
 
+  const brevoApiKey = config['BREVO_API_KEY'];
+  if (brevoApiKey !== undefined && brevoApiKey !== '' && (typeof brevoApiKey !== 'string' || !brevoApiKey.startsWith('xkeysib-'))) {
+    errors.push('BREVO_API_KEY must be a Brevo API key (xkeysib-...)');
+  }
+  const mailFrom = typeof config['MAIL_FROM'] === 'string' ? config['MAIL_FROM'].trim() : '';
+  // Brevo sends only from a verified sender, so there is no shared default address to fall back on.
+  if (brevoApiKey && !mailFrom) {
+    errors.push('MAIL_FROM must be set to the sender verified in Brevo when BREVO_API_KEY is set');
+  }
+
   if (errors.length > 0) {
     throw new Error(`Invalid environment configuration:\n- ${errors.join('\n- ')}`);
   }
@@ -68,11 +80,9 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     CORS_ORIGINS: corsOrigins,
     CARBON_INTENSITY_API_URL: (rawApiUrl as string).replace(/\/+$/, ''),
     APP_URL: (rawAppUrl as string).replace(/\/+$/, ''),
+    BREVO_API_KEY: (brevoApiKey as string | undefined) || undefined,
     RESEND_API_KEY: (resendApiKey as string | undefined) || undefined,
     // Resend's shared test sender works without a verified domain (delivers only to the account owner).
-    MAIL_FROM:
-      typeof config['MAIL_FROM'] === 'string' && config['MAIL_FROM'].trim()
-        ? config['MAIL_FROM'].trim()
-        : 'Clean Charge <onboarding@resend.dev>',
+    MAIL_FROM: mailFrom || 'Clean Charge <onboarding@resend.dev>',
   };
 }

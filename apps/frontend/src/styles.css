@@ -256,10 +256,6 @@ a {
   gap: 4px;
   font-weight: 500;
 }
-.field-hint {
-  margin-top: -8px;
-  font-size: 0.8125rem;
-}
 .field input[aria-invalid='true'] {
   border-color: var(--danger);
 }

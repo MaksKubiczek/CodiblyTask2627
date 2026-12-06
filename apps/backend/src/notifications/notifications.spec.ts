@@ -2,7 +2,7 @@ import type { ConfigService } from '@nestjs/config';
 import type { EnvironmentVariables } from '../config/env.validation.js';
 import { emailContent, escapeHtml, type ReservationNotice, reservationIcs, smsContent } from './notification-content.js';
 import { NotificationsService } from './notifications.service.js';
-import { type EmailSender, maskEmail, maskPhone, ResendEmailSender, type SmsSender } from './senders.js';
+import { BrevoEmailSender, type EmailSender, maskEmail, maskPhone, parseSender, ResendEmailSender, type SmsSender } from './senders.js';
 
 const now = new Date('2026-12-04T09:00:00Z');
 const notice = (kind: ReservationNotice['kind'] = 'CREATED', contact: ReservationNotice['contact'] = { email: null, phone: null }) =>
@@ -87,6 +87,42 @@ describe('senders', () => {
     await expect(new ResendEmailSender('re_test', 'x', fetchFn).send({ to: 'a@b.io', subject: '', text: '', html: '' })).rejects.toThrow(
       'Resend answered 422: invalid from',
     );
+  });
+
+  it('reads the sender name and address', () => {
+    expect(parseSender('Clean Charge <me@gmail.com>')).toEqual({ name: 'Clean Charge', email: 'me@gmail.com' });
+    expect(parseSender('"Clean Charge" <me@gmail.com>')).toEqual({ name: 'Clean Charge', email: 'me@gmail.com' });
+    expect(parseSender(' me@gmail.com ')).toEqual({ email: 'me@gmail.com' });
+    expect(parseSender('<me@gmail.com>')).toEqual({ email: 'me@gmail.com' });
+  });
+
+  it('sends an email through the Brevo API with the attachment in base64', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response('{"messageId":"m1"}', { status: 201 }));
+    await new BrevoEmailSender('xkeysib-test', 'Clean Charge <me@gmail.com>', fetchFn).send({
+      to: 'x@y.io',
+      subject: 'S',
+      text: 'T',
+      html: '<p>T</p>',
+      attachments: [{ filename: 'a.ics', content: 'BEGIN:VCALENDAR', contentType: 'text/calendar' }],
+    });
+    const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://api.brevo.com/v3/smtp/email');
+    expect(init.headers).toMatchObject({ 'api-key': 'xkeysib-test' });
+    expect(JSON.parse(init.body as string)).toEqual({
+      sender: { name: 'Clean Charge', email: 'me@gmail.com' },
+      to: [{ email: 'x@y.io' }],
+      subject: 'S',
+      textContent: 'T',
+      htmlContent: '<p>T</p>',
+      attachment: [{ name: 'a.ics', content: Buffer.from('BEGIN:VCALENDAR').toString('base64') }],
+    });
+  });
+
+  it('leaves out an empty attachment list and fails when Brevo refuses the email', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response('{"code":"unauthorized"}', { status: 401 }));
+    const sender = new BrevoEmailSender('xkeysib-test', 'me@gmail.com', fetchFn);
+    await expect(sender.send({ to: 'a@b.io', subject: '', text: '', html: '' })).rejects.toThrow('Brevo answered 401: {"code":"unauthorized"}');
+    expect(JSON.parse((fetchFn.mock.calls[0] as [string, RequestInit])[1].body as string)).not.toHaveProperty('attachment');
   });
 });
 

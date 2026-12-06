@@ -10,6 +10,7 @@ describe('validateEnv', () => {
       CORS_ORIGINS: ['http://localhost:5173'],
       CARBON_INTENSITY_API_URL: 'https://api.carbonintensity.org.uk',
       APP_URL: 'http://localhost:5173',
+      BREVO_API_KEY: undefined,
       RESEND_API_KEY: undefined,
       MAIL_FROM: 'Clean Charge <onboarding@resend.dev>',
     });
@@ -22,6 +23,14 @@ describe('validateEnv', () => {
     expect(blank).toMatchObject({ RESEND_API_KEY: undefined, MAIL_FROM: 'Clean Charge <onboarding@resend.dev>', APP_URL: 'http://localhost:5173' });
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, RESEND_API_KEY: 'sk_live' })).toThrow('RESEND_API_KEY');
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, APP_URL: 'ev.example' })).toThrow('APP_URL');
+  });
+
+  it('configures Brevo, which needs its verified sender', () => {
+    const env = validateEnv({ DATABASE_URL: databaseUrl, BREVO_API_KEY: 'xkeysib-123', MAIL_FROM: ' Clean Charge <me@gmail.com> ' });
+    expect(env).toMatchObject({ BREVO_API_KEY: 'xkeysib-123', MAIL_FROM: 'Clean Charge <me@gmail.com>' });
+    expect(validateEnv({ DATABASE_URL: databaseUrl, BREVO_API_KEY: '' }).BREVO_API_KEY).toBeUndefined();
+    expect(() => validateEnv({ DATABASE_URL: databaseUrl, BREVO_API_KEY: 'xkeysib-123' })).toThrow('MAIL_FROM');
+    expect(() => validateEnv({ DATABASE_URL: databaseUrl, BREVO_API_KEY: 're_123', MAIL_FROM: 'a@b.io' })).toThrow('BREVO_API_KEY');
   });
 
   it('parses a comma-separated CORS origin list', () => {

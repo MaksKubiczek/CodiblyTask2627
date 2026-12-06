@@ -57,7 +57,7 @@ apps/
       chargers/            charger list and occupancy
       reservations/        create, list, change, cancel reservations
         domain/            pure reservation rules
-      notifications/       email (Resend) and SMS ports, message and .ics content
+      notifications/       email (Brevo / Resend) and SMS ports, message and .ics content
       health/              health check
       prisma/              database client module
     test/                  end-to-end tests (real database)
@@ -114,8 +114,9 @@ In development Vite proxies `/api` to `http://localhost:3000`, so the frontend n
 | `CORS_ORIGINS` | no | Comma-separated allowed origins, default `http://localhost:5173`. |
 | `CARBON_INTENSITY_API_URL` | no | Default `https://api.carbonintensity.org.uk`. |
 | `APP_URL` | no | Public frontend URL used in links in emails. Default: the first `CORS_ORIGINS` entry. |
-| `RESEND_API_KEY` | no | [Resend](https://resend.com) API key (`re_…`). Without it, emails are only written to the log. |
-| `MAIL_FROM` | no | Email sender, default `Clean Charge <onboarding@resend.dev>` (Resend's test sender: delivers only to the Resend account's own address; use a verified domain for real users). |
+| `BREVO_API_KEY` | no | [Brevo](https://www.brevo.com) API key (`xkeysib-…`). Sends to any address once the `MAIL_FROM` sender is verified in Brevo (no own domain needed); used before Resend. |
+| `RESEND_API_KEY` | no | [Resend](https://resend.com) API key (`re_…`). Without a verified domain it delivers only to the Resend account's own address. Without either key, emails are only written to the log. |
+| `MAIL_FROM` | with Brevo | Email sender, e.g. `Clean Charge <you@gmail.com>`: the sender verified in Brevo (required with `BREVO_API_KEY`). Default `Clean Charge <onboarding@resend.dev>` (Resend's test sender). |
 
 Configuration is validated at startup; a misconfigured deploy fails fast with a readable message.
 
@@ -152,7 +153,8 @@ the secrets:
 - `DATABASE_URL`: Neon **pooled** connection string (host with `-pooler`);
 - `DIRECT_URL`: Neon **direct** connection string (same host without `-pooler`), used by migrations;
 - `CORS_ORIGINS`: the frontend URL, e.g. `https://codibly-task-2627.vercel.app`;
-- optional `RESEND_API_KEY` and `MAIL_FROM` to send real email confirmations.
+- optional `BREVO_API_KEY` and `MAIL_FROM` (a sender verified in Brevo) to send real email confirmations to any
+  address; `RESEND_API_KEY` works too, but without a verified domain only to the Resend account's own address.
 
 The build installs dependencies, compiles the API, applies new migrations (`prisma migrate deploy`) and runs the
 idempotent seed; the service starts with `node apps/backend/dist/main.js` and Render checks `GET /health`. Pushes to
@@ -354,7 +356,7 @@ One page with three tabs (the tab is kept in the URL hash, so reload and the bac
       distance and selects the nearest station that can be booked;
    2. **charging point** of that station: power, connector and whether it is free or taken at the chosen time; a
       free point is preselected, one out of service cannot be chosen;
-   3. **time**: a booking form (the start is a day plus a list of half hours, so an invalid time cannot be picked) with optional **email / phone for notifications** (checked as you type them, remembered on this device only
+   3. **time**: a booking form (the start is a day plus a list of half hours, so an invalid time cannot be picked) with an optional **email for notifications** (checked before sending, remembered on this device only
    if you tick it) and a **week calendar** of the selected charger showing booked slots, your own bookings and the
    current selection. Clicking a free hour sets the start. Weeks can be browsed up to the 30-day booking limit.
    Under the time fields, **clean energy in this window**: the forecast clean share of exactly the chosen slot, the
@@ -562,12 +564,16 @@ the user gets instant feedback; the backend stays the source of truth.
 
 ### Notifications
 
-- **Optional contact, validated on both sides.** Email and phone are optional. The phone must be international
+- **Optional contact, validated on both sides.** The booking form asks only for an email, because no SMS provider
+  is connected and a phone field would promise a text that never comes. The API still accepts an optional phone,
+  so an SMS provider can be added without changing the contract. The phone must be international
   (E.164, `+` and the country code), because the app serves the UK and users from abroad; spaces, dashes, brackets
   and a `00` prefix are normalised. The database repeats the format as a `CHECK` constraint.
 - **Ports and adapters.** The service talks to an `EmailSender` and an `SmsSender` interface. Email goes through
-  **Resend's HTTP API with plain `fetch`** (no SDK, one small class); without `RESEND_API_KEY`, a log adapter writes the
-  message to the log instead, which is also what runs locally and in tests. SMS has only the log adapter: a provider
+  **Brevo's or Resend's HTTP API with plain `fetch`** (no SDK, one small class each). Brevo comes first: it sends to
+  any recipient from a single verified sender address, while Resend without an own domain only reaches the account
+  owner, which is not enough for a demo others try out. Without either key, a log adapter writes the message to the
+  log instead, which is also what runs locally and in tests. SMS has only the log adapter: a provider
   such as Twilio costs money per message and needs a verified sender, so it is left as one class to add, with the
   message text already prepared and tested.
 - **Best effort, never in the way.** Notifications are sent after the database commit and are not awaited by the
@@ -633,7 +639,7 @@ Beyond the requirements (the list will grow):
 - **Week calendar** of a charger: booked slots, own bookings, current selection, click a free hour to book it.
 - **Export** of reservations to a calendar (`.ics`, opens in Google Calendar / Outlook / Apple Calendar) and to CSV.
 - Numbers table for the energy mix (exact values, also an accessible alternative to the chart).
-- **Email confirmations** (Resend) with a calendar event and a reminder, for bookings, changes and cancellations;
+- **Email confirmations** (Brevo or Resend) with a calendar event and a reminder, for bookings, changes and cancellations;
   SMS prepared behind the same interface.
 - **Change a reservation** (time and/or charger) atomically instead of cancelling and booking again.
 - **Map of chargers** (hand-made SVG with a London inset) and **"nearest to me"** sorting by distance.
@@ -651,6 +657,11 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Email to any address, calendar fix.** Email confirmations can go through Brevo (`BREVO_API_KEY` + a verified
+  `MAIL_FROM`), which delivers to any recipient without an own domain; Resend stays as the alternative. The booking
+  form asks only for an email: the phone field is gone, since no SMS provider is connected (the API still accepts
+  one). After a booking the calendar no longer draws the selection on top of the new reservation.
 
 - **Charging points and the clean share of a booking.** Stations now have several charging points (4–5 in the seed)
   and a reservation books one point: a data-preserving migration turns every existing charger into point 1 of its own

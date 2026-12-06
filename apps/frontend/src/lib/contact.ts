@@ -1,37 +1,27 @@
 /**
- * Optional contact details for booking notifications. Checked here with the
- * same rules as on the server, so mistakes show up before sending.
+ * Optional email for booking notifications. Checked here with the same rule
+ * as on the server, so a mistake shows up before sending. (The API also takes
+ * a phone number, but no SMS provider is connected, so the form does not ask.)
  */
 
 export interface Contact {
   email: string;
-  phone: string;
 }
 
-export type ContactError = 'INVALID_EMAIL' | 'INVALID_PHONE';
+export type ContactError = 'INVALID_EMAIL';
 
 const STORAGE_KEY = 'codibly.contact';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const E164 = /^\+[1-9]\d{7,14}$/;
 
-/** "+48 600-700-800" and "0048 600 700 800" both become "+48600700800". */
-export function normalizePhone(phone: string): string {
-  return phone.replace(/[\s\-.()]/g, '').replace(/^00/, '+');
-}
-
-export function checkContact({ email, phone }: Contact): ContactError | null {
-  const trimmedEmail = email.trim();
-  if (trimmedEmail && (trimmedEmail.length > 254 || !EMAIL.test(trimmedEmail))) return 'INVALID_EMAIL';
-  if (phone.trim() && !E164.test(normalizePhone(phone))) return 'INVALID_PHONE';
+export function checkContact({ email }: Contact): ContactError | null {
+  const trimmed = email.trim();
+  if (trimmed && (trimmed.length > 254 || !EMAIL.test(trimmed))) return 'INVALID_EMAIL';
   return null;
 }
 
-/** The fields to send: empty ones are left out. */
-export function contactFields({ email, phone }: Contact): { contactEmail?: string; contactPhone?: string } {
-  return {
-    ...(email.trim() ? { contactEmail: email.trim() } : {}),
-    ...(phone.trim() ? { contactPhone: normalizePhone(phone) } : {}),
-  };
+/** The fields to send: an empty email is left out. */
+export function contactFields({ email }: Contact): { contactEmail?: string } {
+  return email.trim() ? { contactEmail: email.trim() } : {};
 }
 
 /** Remembered only in this browser, and only when the user asks for it. */
@@ -39,8 +29,9 @@ export function loadContact(): Contact | null {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
     if (typeof stored !== 'object' || stored === null) return null;
-    const { email, phone } = stored as Partial<Contact>;
-    return { email: typeof email === 'string' ? email : '', phone: typeof phone === 'string' ? phone : '' };
+    // A phone number remembered by an earlier version is dropped.
+    const { email } = stored as Partial<Contact>;
+    return typeof email === 'string' && email.trim() ? { email } : null;
   } catch {
     return null;
   }
@@ -48,7 +39,7 @@ export function loadContact(): Contact | null {
 
 export function saveContact(contact: Contact | null): void {
   try {
-    if (contact && (contact.email.trim() || contact.phone.trim())) localStorage.setItem(STORAGE_KEY, JSON.stringify(contact));
+    if (contact?.email.trim()) localStorage.setItem(STORAGE_KEY, JSON.stringify({ email: contact.email }));
     else localStorage.removeItem(STORAGE_KEY);
   } catch {
     // Storage may be unavailable (private mode); remembering is only a convenience.

@@ -215,10 +215,24 @@ describe('ReservePage', () => {
     expect(container.querySelectorAll('.calendar-block.block-selection')).toHaveLength(1);
   });
 
+  it('draws a booked selection once, as the user’s own booking', async () => {
+    mockApi();
+    const mineRange = { startsAt: draft.startsAt, endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString() };
+    vi.spyOn(api, 'getOccupancy').mockResolvedValue({ chargerId: 'c1', from: '', to: '', reserved: [mineRange] });
+    vi.spyOn(api, 'getMyReservations').mockResolvedValue([
+      { id: 'r1', charger: booked('c1', 1, "King's Cross"), ...mineRange, hours: 2, status: 'ACTIVE', state: 'UPCOMING', createdAt: '', cancelledAt: null, contact: { email: null, phone: null } },
+    ]);
+    const { container } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
+
+    await screen.findByRole('radio', { name: /LDN-01/ });
+    await vi.waitFor(() => expect(container.querySelectorAll('.calendar-block.block-mine')).toHaveLength(1));
+    expect(container.querySelectorAll('.calendar-block')).toHaveLength(1);
+  });
+
   describe('contact details', () => {
     afterEach(() => localStorage.clear());
 
-    it('sends the email and the normalised phone number and remembers them when asked', async () => {
+    it('sends the email and remembers it when asked; the form has no phone field', async () => {
       mockApi();
       const create = vi.spyOn(api, 'createReservation').mockResolvedValue({
         id: 'r1',
@@ -229,29 +243,26 @@ describe('ReservePage', () => {
       const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
       await user.type(await screen.findByLabelText('Email'), ' maks@example.com ');
-      await user.type(screen.getByLabelText('Mobile phone'), '0044 7700 900-123');
+      expect(screen.queryByRole('textbox', { name: /phone/i })).not.toBeInTheDocument();
       await user.click(screen.getByRole('checkbox', { name: 'Remember on this device' }));
       await user.click(screen.getByRole('button', { name: 'Book' }));
       await user.click(await screen.findByRole('button', { name: 'Confirm booking' }));
 
-      expect(create).toHaveBeenCalledWith(
-        { chargerId: 'c1', startsAt: draft.startsAt, hours: 2, contactEmail: 'maks@example.com', contactPhone: '+447700900123' },
-        expect.any(String),
-      );
+      expect(create).toHaveBeenCalledWith({ chargerId: 'c1', startsAt: draft.startsAt, hours: 2, contactEmail: 'maks@example.com' }, expect.any(String));
       await screen.findByText(/Booked King's Cross · Point 1/);
-      expect(JSON.parse(localStorage.getItem('codibly.contact')!)).toMatchObject({ email: 'maks@example.com', phone: '0044 7700 900-123' });
+      expect(JSON.parse(localStorage.getItem('codibly.contact')!)).toEqual({ email: 'maks@example.com' });
     });
 
-    it('rejects a phone number without a country code before sending', async () => {
+    it('rejects an invalid email before sending', async () => {
       mockApi();
       const create = vi.spyOn(api, 'createReservation');
       const { user } = renderWithI18n(<ReservePage params={params} onShowReservations={vi.fn()} />);
 
-      await user.type(await screen.findByLabelText('Mobile phone'), '600 700 800');
+      await user.type(await screen.findByLabelText('Email'), 'maks@');
       await user.click(screen.getByRole('button', { name: 'Book' }));
 
-      expect(screen.getByRole('alert')).toHaveTextContent('Enter the phone number with the country code');
-      expect(screen.getByLabelText('Mobile phone')).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(screen.getByLabelText('Email')).toHaveAttribute('aria-invalid', 'true');
       expect(create).not.toHaveBeenCalled();
     });
   });

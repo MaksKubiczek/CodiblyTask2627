@@ -75,7 +75,7 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   );
   const [hours, setHours] = useState(params.hours ?? 2);
   const [weekStart, setWeekStart] = useState(() => startOfWeek(initialStart ?? new Date()));
-  const [contact, setContact] = useState(() => loadContact() ?? { email: '', phone: '' });
+  const [contact, setContact] = useState(() => loadContact() ?? { email: '' });
   const [remember, setRemember] = useState(() => loadContact() !== null);
   const [clientError, setClientError] = useState<DraftError | ContactError | 'CHARGER_REQUIRED' | null>(null);
   const [submitError, setSubmitError] = useState<unknown>();
@@ -189,7 +189,9 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
   const blocks: CalendarBlock[] = (occupancy.data?.reserved ?? [])
     .filter((range) => !isEdited(range))
     .map((range) => ({ ...range, kind: isMine(range) ? 'mine' : 'booked' }));
-  if (start && end) blocks.push({ startsAt: start.toISOString(), endsAt: end.toISOString(), kind: 'selection' });
+  // Once booked, the selection is the reservation itself: drawing both would stack two labels on one slot.
+  const selection = start && end ? { startsAt: start.toISOString(), endsAt: end.toISOString() } : null;
+  if (selection && !blocks.some((block) => sameRange(block, selection))) blocks.push({ ...selection, kind: 'selection' });
 
   const thisWeek = startOfWeek(now);
   const lastWeek = startOfWeek(addDays(now, MAX_DAYS_AHEAD));
@@ -456,26 +458,6 @@ export function ReservePage({ params = {}, source, onShowReservations, onNavigat
                   }}
                 />
               </label>
-              <label className="field">
-                <span>{t('reserve.phone')}</span>
-                <input
-                  type="tel"
-                  autoComplete="tel"
-                  inputMode="tel"
-                  maxLength={24}
-                  placeholder="+44 7700 900123"
-                  value={contact.phone}
-                  aria-invalid={clientError === 'INVALID_PHONE' || undefined}
-                  aria-describedby="phone-hint"
-                  onChange={(e) => {
-                    startNewAttempt();
-                    setContact((c) => ({ ...c, phone: e.target.value }));
-                  }}
-                />
-              </label>
-              <small id="phone-hint" className="muted field-hint">
-                {t('reserve.phoneHint')}
-              </small>
               <label className="checkbox">
                 <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
                 <span>{t('reserve.rememberContact')}</span>

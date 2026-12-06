@@ -40,9 +40,12 @@ services:
       # The frontend origin, e.g. https://codibly-task-2627.vercel.app (comma-separated if several).
       - key: CORS_ORIGINS
         sync: false
-      # Optional: Resend API key for email confirmations (without it emails are only logged).
+      # Optional: Brevo API key for email confirmations to any address (needs MAIL_FROM verified in Brevo).
+      - key: BREVO_API_KEY
+        sync: false
+      # Optional alternative: Resend API key (without a verified domain only to the account owner).
       - key: RESEND_API_KEY
         sync: false
-      # Optional: sender address on a domain verified in Resend.
+      # Sender: the address verified in Brevo (required with BREVO_API_KEY) or on a domain verified in Resend.
       - key: MAIL_FROM
         sync: false

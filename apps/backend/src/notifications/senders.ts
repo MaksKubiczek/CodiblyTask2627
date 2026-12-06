@@ -8,7 +8,7 @@ export interface EmailMessage {
   attachments?: { filename: string; content: string; contentType: string }[];
 }
 
-/** A channel that delivers emails. Swappable: Resend in production, the log locally and in tests. */
+/** A channel that delivers emails. Swappable: Brevo or Resend in production, the log locally and in tests. */
 export interface EmailSender {
   send(message: EmailMessage): Promise<void>;
 }
@@ -35,7 +35,7 @@ export class LogEmailSender implements EmailSender {
   private readonly logger = new Logger('Email');
 
   send(message: EmailMessage): Promise<void> {
-    this.logger.log(`(not sent, no RESEND_API_KEY) to ${maskEmail(message.to)}: ${message.subject}`);
+    this.logger.log(`(not sent, no BREVO_API_KEY or RESEND_API_KEY) to ${maskEmail(message.to)}: ${message.subject}`);
     return Promise.resolve();
   }
 }
@@ -77,6 +77,47 @@ export class ResendEmailSender implements EmailSender {
     });
     if (!response.ok) {
       throw new Error(`Resend answered ${response.status}: ${(await response.text()).slice(0, 200)}`);
+    }
+  }
+}
+
+/** "Clean Charge <bookings@example.com>" -> { name, email }; a bare address has no name. */
+export function parseSender(from: string): { name?: string; email: string } {
+  const match = /^\s*(.*?)\s*<([^<>]+)>\s*$/.exec(from);
+  if (!match) return { email: from.trim() };
+  const name = match[1].replace(/^"|"$/g, '').trim();
+  return name ? { name, email: match[2].trim() } : { email: match[2].trim() };
+}
+
+/**
+ * Sends emails through the Brevo transactional API (https://developers.brevo.com/reference/sendtransacemail).
+ * Unlike Resend without a domain, it delivers to any recipient once the sender address is verified in Brevo.
+ */
+export class BrevoEmailSender implements EmailSender {
+  constructor(
+    private readonly apiKey: string,
+    private readonly from: string,
+    private readonly fetchFn: typeof fetch = fetch,
+  ) {}
+
+  async send(message: EmailMessage): Promise<void> {
+    const response = await this.fetchFn('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      signal: AbortSignal.timeout(8000),
+      headers: { 'api-key': this.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        sender: parseSender(this.from),
+        to: [{ email: message.to }],
+        subject: message.subject,
+        textContent: message.text,
+        htmlContent: message.html,
+        ...(message.attachments?.length
+          ? { attachment: message.attachments.map((a) => ({ name: a.filename, content: Buffer.from(a.content).toString('base64') })) }
+          : {}),
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`Brevo answered ${response.status}: ${(await response.text()).slice(0, 200)}`);
     }
   }
 }

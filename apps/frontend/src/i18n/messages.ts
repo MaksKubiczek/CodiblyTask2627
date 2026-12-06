@@ -102,9 +102,7 @@ export const en = {
   'reserve.linkCopied': 'Link copied',
   'reserve.contactTitle': 'Notifications (optional)',
   'reserve.email': 'Email',
-  'reserve.phone': 'Mobile phone',
-  'reserve.phoneHint': 'With the country code, e.g. +44 7700 900123.',
-  'reserve.contactNote': 'You get an email confirmation with a calendar file and a reminder 30 minutes before. Text messages are not switched on in this demo yet.',
+  'reserve.contactNote': 'You get an email confirmation with a calendar file and a reminder 30 minutes before.',
   'reserve.rememberContact': 'Remember on this device',
   'reserve.editTitle': 'Change reservation',
   'reserve.editing': 'Changing your reservation of {charger} on {start}. It moves only if the new time is free; otherwise it stays as it is.',
@@ -198,7 +196,6 @@ export const en = {
   'errors.START_REQUIRED': 'Choose when the reservation starts.',
   'errors.CHARGER_REQUIRED': 'Choose a charging point.',
   'errors.INVALID_EMAIL': 'Enter a valid email address, e.g. name@example.com.',
-  'errors.INVALID_PHONE': 'Enter the phone number with the country code, e.g. +44 7700 900123.',
   'errors.RESERVATION_NOT_EDITABLE': 'Only upcoming reservations can be changed.',
 };
 
@@ -307,9 +304,7 @@ export const pl: Record<MessageKey, string> = {
   'reserve.linkCopied': 'Skopiowano link',
   'reserve.contactTitle': 'Powiadomienia (opcjonalnie)',
   'reserve.email': 'E-mail',
-  'reserve.phone': 'Telefon komórkowy',
-  'reserve.phoneHint': 'Z numerem kierunkowym kraju, np. +48 600 700 800.',
-  'reserve.contactNote': 'Dostaniesz potwierdzenie e-mailem z plikiem kalendarza i przypomnieniem 30 minut przed. SMS-y nie są jeszcze włączone w tym demo.',
+  'reserve.contactNote': 'Dostaniesz potwierdzenie e-mailem z plikiem kalendarza i przypomnieniem 30 minut przed.',
   'reserve.rememberContact': 'Zapamiętaj na tym urządzeniu',
   'reserve.editTitle': 'Zmiana rezerwacji',
   'reserve.editing': 'Zmieniasz rezerwację {charger} na {start}. Zostanie przeniesiona tylko, jeśli nowy termin jest wolny; inaczej zostaje bez zmian.',
@@ -403,7 +398,6 @@ export const pl: Record<MessageKey, string> = {
   'errors.START_REQUIRED': 'Wybierz początek rezerwacji.',
   'errors.CHARGER_REQUIRED': 'Wybierz stanowisko.',
   'errors.INVALID_EMAIL': 'Podaj poprawny adres e-mail, np. imie@example.com.',
-  'errors.INVALID_PHONE': 'Podaj numer z kierunkowym kraju, np. +48 600 700 800.',
   'errors.RESERVATION_NOT_EDITABLE': 'Zmienić można tylko nadchodzące rezerwacje.',
 };
 
