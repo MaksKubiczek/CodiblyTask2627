@@ -42,7 +42,7 @@ npm run dev:frontend                               # http://localhost:5173
 ```
 
 Tests: `npm test` (unit and component tests), `npm run test:e2e -w @codibly/backend` (needs a database, never the
-production one). All environment variables are listed in the
+production one: use a Neon branch or Docker). All environment variables are listed in the
 [documentation](docs/DOCUMENTATION.md#environment-variables-backend).
 
 ## Key design decisions

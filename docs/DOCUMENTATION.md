@@ -80,6 +80,10 @@ _Planned:_ `packages/shared` with API types shared by the web app and a future m
 
 **Prerequisites:** Node.js 22.12+ (or 24 LTS), npm 11+, and either Docker or a Neon database.
 
+> **Never develop against the production database.** With Neon, create a branch for local work (Console → *Branches*
+> → *Create branch*, e.g. `dev` from `main`, with the current data) and put its pooled and direct connection strings
+> into `apps/backend/.env`. Production (Render) keeps using `main`; the branch can be reset from `main` at any time.
+
 > With npm 10 the install may fail with `Cannot read properties of null (reading 'edgesOut')`, a known npm bug with
 > workspaces. Use `npx npm@11 install` or upgrade npm.
 
@@ -636,7 +640,8 @@ database).
 | Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds**, **double click with one `Idempotency-Key` → one reservation (201 + replayed 200)**, key reused for another booking → 422, out-of-service charger → 409, availability, malformed JSON → `INVALID_JSON` with request id |
 | HTTP pipeline | Consistency of every error, also those the app does not raise itself | request id generated / echoed / unsafe one replaced, API errors kept, crash → generic 500 without leaking the message, unknown route → `NOT_FOUND`, malformed JSON → `INVALID_JSON` |
 | e2e | The app boots and talks to the real database | `GET /health` |
-| Abuse protection | Without limits one script could block every point or send emails to strangers | limit per key and window, wait time, new window, per-IP and global change limits, reads counted apart, health check exempt, active reservation limit checked under an advisory lock before inserting, email caps per recipient (case-insensitive) and per day, limit settings validated |
+| Abuse protection | Without limits one script could block every point or send emails to strangers | limit per key and window, wait time, new window, per-IP and global change limits, reads counted apart, health check exempt, active reservation limit checked under an advisory lock before inserting, email caps per recipient (case-insensitive) and per day, limit settings validated; e2e on PostgreSQL with low limits: the limit of active reservations (`422`, freed again by a cancellation), `429` with `Retry-After` over the write limit also with a made-up `X-Forwarded-For`, reads and health still answered |
+| Booking language (e2e) | Emails must go out in the language the driver booked in | `pl` stored with the reservation, `en` by default, an unsupported language (`de`) → `400` |
 | Notifications | Wrong text or a broken calendar file reaches the user's inbox | email text in UK time, HTML escaping, `.ics` with UID, reminder and `METHOD:CANCEL`, SMS length, masked logs, Resend request (auth, base64 attachment) and error, nothing sent without a contact, a failing channel does not fail the others |
 | Contact and change (HTTP + e2e) | Bad data must not get in; a change must not lose a booking | email/phone normalised and rejected with precise messages, contact not accepted on a change, change to an overlapping-own slot, to another charger, onto a taken slot (stays unchanged), out-of-service charger, someone else's, cancelled → `RESERVATION_NOT_EDITABLE` |
 | Frontend helpers | Dates and exports are easy to get wrong silently | calendar blocks crossing midnight and on a 25-hour DST day, half-open overlaps, week starting on Monday, CSV quoting, ICS in UTC with escaping, reminder and only active bookings, client-side booking rules, URL parameters (round trip, invalid values dropped), contact checks and normalisation, great-circle distances and the map projection |
@@ -644,8 +649,9 @@ database).
 | Frontend components | What the user actually sees, tested through roles and text like a user | station cards (points, working points, top power, connectors), a station with no working point not selectable, points with power / connector / free / taken / out of service, a free point preselected, the exact point the user or a link picked is booked, an older station link, a broken chosen point not swapped, alternatives from the same station first, clean share of the window with the energy estimate, a cleaner window suggested only when ≥ 5 points better and moved to in one click, partial / missing forecast, the share in the confirmation, an answer for an old window never shown, cleanest-day badge, partial-day note, day without data, numbers table, window search → result → "book this" hand-off, translated error for a too-short forecast, search limited to a chosen day and its "does not fit" message, stale-data warning, booking a chosen charger, out-of-service charger not selectable, **double click sends one request**, same idempotency key on a repeated attempt and a new one after a change, free chargers suggested after `SLOT_TAKEN`, skeleton under the title while loading, `SLOT_TAKEN` with the conflicting slot, past start rejected without a request, calendar marks own vs. others' bookings, nothing sent before confirming, booking summary in the dialog, "Go back" sends nothing, cancel dialog with details and the focus on "Keep it", Escape / "Keep it" cancel nothing, ongoing-cancel warning, out-of-date list refreshed with an explanation, unchanged edit cannot be saved, chosen charger out of service not swapped, dialog focus trap / Escape / click outside / no dismiss while pending, empty state, contact sent normalised and remembered on request, invalid phone stopped before sending, charger filled in from a shared link, change sent as PATCH without blocking its own slot, a reservation that can no longer be changed, map click selects (not an out-of-service charger), "nearest to me" sorts and selects, denied location explained |
 | Translations | A missing Polish text or placeholder would show up as a bug | every key translated, same placeholders in both languages, locale number formats |
 
-The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids ~20 days ahead and
-delete them afterwards, but ideally point them at a separate database (local Docker or a Neon branch).
+The e2e tests use the database in `DATABASE_URL`. They create reservations for random client ids 20–25 days ahead
+and delete them afterwards, but they must never run against production: locally `DATABASE_URL` points at a **`dev`
+branch of the Neon database** (a copy of production with its own address, see "Running locally") or at Docker.
 
 Frontend tests mock the API client and run in jsdom with a fixed time zone (Europe/London), so date formatting is
 deterministic. Not tested on purpose: framework wiring, trivial getters and CSS, which add maintenance cost without
@@ -691,6 +697,10 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Separate development database, more e2e tests.** Local work and e2e tests run on a `dev` branch of the Neon
+  database instead of production. New e2e suite on PostgreSQL: the limit of active reservations, `429` over the
+  write limit (not bypassed with a made-up `X-Forwarded-For`), the booking language stored with the reservation.
 
 - **Documentation split.** The full documentation moved from the README to `docs/DOCUMENTATION.md` (with a PDF
   export); the README is now a short overview: how to run, key decisions, testing rationale and extras.
