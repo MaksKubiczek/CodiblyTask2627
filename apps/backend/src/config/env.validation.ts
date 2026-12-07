@@ -22,6 +22,12 @@ export interface EnvironmentVariables {
    * address. 0 (default, local): the socket address. Too many would let a client spoof its address.
    */
   TRUST_PROXY_HOPS: number;
+  /**
+   * Request header that carries the client's address, set by the edge proxy itself and not by the client, e.g.
+   * `cf-connecting-ip` behind Cloudflare (Render). Lower case; used before the address from TRUST_PROXY_HOPS.
+   * Unset (default): not used. Only for a header the proxy always overwrites, or clients could pick their address.
+   */
+  CLIENT_IP_HEADER?: string;
   /** Bookings, changes and cancellations per client IP and minute (all clients together: six times as many). */
   RATE_LIMIT_WRITES_PER_MINUTE: number;
   /** Reads per client IP and minute. */
@@ -86,6 +92,10 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
   }
 
   const trustProxyHops = wholeNumber(config, 'TRUST_PROXY_HOPS', 0, 0, errors);
+  const clientIpHeader = typeof config['CLIENT_IP_HEADER'] === 'string' ? config['CLIENT_IP_HEADER'].trim().toLowerCase() : '';
+  if (clientIpHeader && !/^[a-z0-9-]+$/.test(clientIpHeader)) {
+    errors.push('CLIENT_IP_HEADER must be a header name, e.g. cf-connecting-ip');
+  }
   const writesPerMinute = wholeNumber(config, 'RATE_LIMIT_WRITES_PER_MINUTE', 20, 1, errors);
   const readsPerMinute = wholeNumber(config, 'RATE_LIMIT_READS_PER_MINUTE', 300, 1, errors);
   const maxActiveReservations = wholeNumber(config, 'MAX_ACTIVE_RESERVATIONS', DEFAULT_MAX_ACTIVE_RESERVATIONS, 1, errors);
@@ -115,6 +125,7 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     // Resend's shared test sender works without a verified domain (delivers only to the account owner).
     MAIL_FROM: mailFrom || 'Clean Charge <onboarding@resend.dev>',
     TRUST_PROXY_HOPS: trustProxyHops,
+    CLIENT_IP_HEADER: clientIpHeader || undefined,
     RATE_LIMIT_WRITES_PER_MINUTE: writesPerMinute,
     RATE_LIMIT_READS_PER_MINUTE: readsPerMinute,
     MAX_ACTIVE_RESERVATIONS: maxActiveReservations,

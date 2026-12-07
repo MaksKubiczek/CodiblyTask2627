@@ -126,6 +126,7 @@ In development Vite proxies `/api` to `http://localhost:3000`, so the frontend n
 | `RESEND_API_KEY` | no | [Resend](https://resend.com) API key (`re_…`). Without a verified domain it delivers only to the Resend account's own address. Without either key, emails are only written to the log. |
 | `MAIL_FROM` | with Brevo | Email sender, e.g. `Clean Charge <you@gmail.com>`: the sender verified in Brevo (required with `BREVO_API_KEY`). Default `Clean Charge <onboarding@resend.dev>` (Resend's test sender). |
 | `TRUST_PROXY_HOPS` | no | Proxies in front of the API whose `X-Forwarded-For` entries are trusted, so the rate limit sees the client's address. Default `0` (local); `1` on Render. More than there really are would let a client choose its own address. |
+| `CLIENT_IP_HEADER` | no | Header the edge proxy sets to the client address, used before `TRUST_PROXY_HOPS`, e.g. `cf-connecting-ip` on Render (behind Cloudflare). Only for a header the proxy always overwrites. Default: not used. |
 | `RATE_LIMIT_WRITES_PER_MINUTE` | no | Bookings, changes and cancellations per client IP and minute, default `20` (all clients together: six times as many). |
 | `RATE_LIMIT_READS_PER_MINUTE` | no | Reads per client IP and minute, default `300`. |
 | `MAX_ACTIVE_RESERVATIONS` | no | Upcoming or ongoing reservations one client may hold, default `5`. |
@@ -167,7 +168,8 @@ the secrets:
 - `CORS_ORIGINS`: the frontend URL, e.g. `https://codibly-task-2627.vercel.app`;
 - optional `BREVO_API_KEY` and `MAIL_FROM` (a sender verified in Brevo) to send real email confirmations to any
   address; `RESEND_API_KEY` works too, but without a verified domain only to the Resend account's own address;
-- `TRUST_PROXY_HOPS=1` (set by `render.yaml`), so the rate limit counts per client and not per Render proxy.
+- `CLIENT_IP_HEADER=cf-connecting-ip` and `TRUST_PROXY_HOPS=1` (set by `render.yaml`; add them by hand if the
+  service was not created from the Blueprint), so the rate limit counts per client and not per proxy node.
 
 The build installs dependencies, compiles the API, applies new migrations (`prisma migrate deploy`) and runs the
 idempotent seed; the service starts with `node apps/backend/dist/main.js` and Render checks `GET /health`. Pushes to
@@ -610,9 +612,13 @@ extra library or service):
 - **Rate limit per IP address** (global guard, fixed one-minute windows): 20 bookings / changes / cancellations and
   300 reads per minute, `429 RATE_LIMITED` with `Retry-After` over it; the health check is exempt. A cap on changes
   from all addresses together (six times the per-address limit) holds even if someone rotates addresses.
-- **Client address behind the proxy.** Render appends the client address to `X-Forwarded-For` instead of replacing
-  the header, so `trust proxy: true` would let a client send its own fake address. Express trusts exactly
-  `TRUST_PROXY_HOPS` entries from the right instead.
+- **Client address behind the proxy.** Render sits behind Cloudflare, and its proxy appends to `X-Forwarded-For`
+  instead of replacing the header, so `trust proxy: true` would let a client send its own fake address. A fixed hop
+  count is not enough either: checked in production, the last entry is a different Cloudflare node on almost every
+  request, so the per-address limit never filled up. The guard therefore reads `CF-Connecting-IP`
+  (`CLIENT_IP_HEADER`), which Cloudflare sets to the client address itself and overwrites when a client sends it.
+  Without that setting (locally, other hosting), Express's `request.ip` with `TRUST_PROXY_HOPS` entries trusted from
+  the right is used.
 - **At most 5 active reservations per client** (`422 TOO_MANY_RESERVATIONS`). Checked in the booking transaction
   under a PostgreSQL advisory lock on the client id, so parallel requests of one client cannot pass it together.
 - **Email caps:** at most 10 emails per recipient address and 250 in total per day (the free Brevo plan allows
@@ -655,7 +661,7 @@ A red check shows a problem before Render and Vercel deploy the push; the badge 
 | Reservations e2e (real PostgreSQL) | Overlap protection lives in SQL and must work through the whole stack | create, overlap → 409 with conflicts, back-to-back and other charger allowed, past → 422, unknown charger → 404, lists scoped per client, occupancy, cancel only own and idempotent, cancelled slot is free again, **two concurrent bookings → exactly one succeeds**, **double click with one `Idempotency-Key` → one reservation (201 + replayed 200)**, key reused for another booking → 422, out-of-service charger → 409, availability, malformed JSON → `INVALID_JSON` with request id |
 | HTTP pipeline | Consistency of every error, also those the app does not raise itself | request id generated / echoed / unsafe one replaced, API errors kept, crash → generic 500 without leaking the message, unknown route → `NOT_FOUND`, malformed JSON → `INVALID_JSON` |
 | e2e | The app boots and talks to the real database | `GET /health` |
-| Abuse protection | Without limits one script could block every point or send emails to strangers | limit per key and window, wait time, new window, per-IP and global change limits, reads counted apart, health check exempt, active reservation limit checked under an advisory lock before inserting, email caps per recipient (case-insensitive) and per day, limit settings validated; e2e on PostgreSQL with low limits: the limit of active reservations (`422`, freed again by a cancellation), `429` with `Retry-After` over the write limit also with a made-up `X-Forwarded-For`, reads and health still answered |
+| Abuse protection | Without limits one script could block every point or send emails to strangers | limit per key and window, wait time, new window, per-IP and global change limits, reads counted apart, client address from the edge header (one client through different proxy nodes, fallback when missing or invalid, ignored unless configured), health check exempt, active reservation limit checked under an advisory lock before inserting, email caps per recipient (case-insensitive) and per day, limit settings validated; e2e on PostgreSQL with low limits: the limit of active reservations (`422`, freed again by a cancellation), `429` with `Retry-After` over the write limit also with a made-up `X-Forwarded-For`, reads and health still answered |
 | Booking language (e2e) | Emails must go out in the language the driver booked in | `pl` stored with the reservation, `en` by default, an unsupported language (`de`) → `400` |
 | Notifications | Wrong text or a broken calendar file reaches the user's inbox | email text in UK time, HTML escaping, `.ics` with UID, reminder and `METHOD:CANCEL`, SMS length, masked logs, Resend request (auth, base64 attachment) and error, nothing sent without a contact, a failing channel does not fail the others |
 | Contact and change (HTTP + e2e) | Bad data must not get in; a change must not lose a booking | email/phone normalised and rejected with precise messages, contact not accepted on a change, change to an overlapping-own slot, to another charger, onto a taken slot (stays unchanged), out-of-service charger, someone else's, cancelled → `RESERVATION_NOT_EDITABLE` |
@@ -712,6 +718,11 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Rate limit per client behind Cloudflare.** Checked in production: the per-address limit never filled up,
+  because Render's traffic comes through Cloudflare and every request showed another proxy node's address. The
+  client address is now read from `CF-Connecting-IP` (`CLIENT_IP_HEADER`, set in `render.yaml`), which Cloudflare
+  sets itself; locally the socket address is used as before.
 
 - **Continuous integration.** GitHub Actions runs lint, unit and component tests and both builds, and the e2e tests on
   a throwaway PostgreSQL (migrations and seed from an empty database) for every push and pull request; badge in the

@@ -53,3 +53,7 @@ services:
       # rate limit counts per client (a higher number would let clients fake their address).
       - key: TRUST_PROXY_HOPS
         value: "1"
+      # Render sits behind Cloudflare: X-Forwarded-For ends with a different Cloudflare node on every request,
+      # while Cloudflare sets CF-Connecting-IP to the client address itself (a value sent by the client is replaced).
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip

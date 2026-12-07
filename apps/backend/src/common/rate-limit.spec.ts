@@ -41,15 +41,20 @@ describe('FixedWindowLimiter', () => {
 });
 
 describe('RateLimitGuard', () => {
-  const config = (writes: number, reads: number) =>
+  const config = (writes: number, reads: number, clientIpHeader?: string) =>
     ({
-      get: (name: string) => ({ RATE_LIMIT_WRITES_PER_MINUTE: writes, RATE_LIMIT_READS_PER_MINUTE: reads })[name],
+      get: (name: string) =>
+        ({
+          RATE_LIMIT_WRITES_PER_MINUTE: writes,
+          RATE_LIMIT_READS_PER_MINUTE: reads,
+          CLIENT_IP_HEADER: clientIpHeader,
+        })[name],
     }) as unknown as ConfigService<EnvironmentVariables, true>;
 
-  function context(method: string, ip: string, path = '/api/reservations') {
+  function context(method: string, ip: string, path = '/api/reservations', headers: Record<string, string> = {}) {
     const setHeader = vi.fn();
     const ctx = {
-      switchToHttp: () => ({ getRequest: () => ({ method, ip, path }), getResponse: () => ({ setHeader }) }),
+      switchToHttp: () => ({ getRequest: () => ({ method, ip, path, headers }), getResponse: () => ({ setHeader }) }),
     } as unknown as ExecutionContext;
     return { ctx, setHeader };
   }
@@ -79,6 +84,31 @@ describe('RateLimitGuard', () => {
     const guard = new RateLimitGuard(manualClock(), config(1, 100));
     for (let i = 0; i < 6; i++) expect(guard.canActivate(context('POST', `10.0.0.${i}`).ctx)).toBe(true);
     expect(refusal(guard, context('POST', '10.0.0.99').ctx)).toMatchObject({ code: 'RATE_LIMITED' });
+  });
+
+  it('counts per address from the configured edge header, whichever proxy node the request came through', () => {
+    const guard = new RateLimitGuard(manualClock(), config(2, 100, 'cf-connecting-ip'));
+    const client = { 'cf-connecting-ip': '203.0.113.7' };
+    // Behind Cloudflare every request may arrive from another node (request.ip), but it is one client.
+    expect(guard.canActivate(context('POST', '172.70.1.1', undefined, client).ctx)).toBe(true);
+    expect(guard.canActivate(context('POST', '172.70.2.2', undefined, client).ctx)).toBe(true);
+    expect(refusal(guard, context('POST', '172.70.3.3', undefined, client).ctx)).toMatchObject({ code: 'RATE_LIMITED' });
+    // Another client behind the same node is counted apart.
+    expect(guard.canActivate(context('POST', '172.70.1.1', undefined, { 'cf-connecting-ip': '2001:db8::1' }).ctx)).toBe(true);
+  });
+
+  it('falls back to request.ip when the edge header is missing or not an address', () => {
+    const guard = new RateLimitGuard(manualClock(), config(1, 100, 'cf-connecting-ip'));
+    expect(guard.canActivate(context('POST', '1.1.1.1', undefined, { 'cf-connecting-ip': 'not-an-ip' }).ctx)).toBe(true);
+    expect(refusal(guard, context('POST', '1.1.1.1').ctx)).toMatchObject({ code: 'RATE_LIMITED' });
+  });
+
+  it('ignores such a header unless it is configured, so clients cannot choose their address', () => {
+    const guard = new RateLimitGuard(manualClock(), config(1, 100));
+    expect(guard.canActivate(context('POST', '1.1.1.1', undefined, { 'cf-connecting-ip': '9.9.9.9' }).ctx)).toBe(true);
+    expect(refusal(guard, context('POST', '1.1.1.1', undefined, { 'cf-connecting-ip': '8.8.8.8' }).ctx)).toMatchObject({
+      code: 'RATE_LIMITED',
+    });
   });
 
   it('limits reads separately and never the health check', () => {

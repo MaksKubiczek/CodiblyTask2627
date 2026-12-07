@@ -41,6 +41,12 @@ describe('validateEnv', () => {
     const env = validateEnv({ DATABASE_URL: databaseUrl, TRUST_PROXY_HOPS: '1', RATE_LIMIT_WRITES_PER_MINUTE: '5', RATE_LIMIT_READS_PER_MINUTE: '' });
     expect(env).toMatchObject({ TRUST_PROXY_HOPS: 1, RATE_LIMIT_WRITES_PER_MINUTE: 5, RATE_LIMIT_READS_PER_MINUTE: 300 });
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, TRUST_PROXY_HOPS: '-1' })).toThrow('TRUST_PROXY_HOPS');
+  });
+
+  it('reads the client address header in lower case and rejects what is not a header name', () => {
+    expect(validateEnv({ DATABASE_URL: databaseUrl, CLIENT_IP_HEADER: ' CF-Connecting-IP ' }).CLIENT_IP_HEADER).toBe('cf-connecting-ip');
+    expect(validateEnv({ DATABASE_URL: databaseUrl, CLIENT_IP_HEADER: '' }).CLIENT_IP_HEADER).toBeUndefined();
+    expect(() => validateEnv({ DATABASE_URL: databaseUrl, CLIENT_IP_HEADER: 'x-ip: 1' })).toThrow('CLIENT_IP_HEADER');
     expect(() => validateEnv({ DATABASE_URL: databaseUrl, RATE_LIMIT_WRITES_PER_MINUTE: '0' })).toThrow('RATE_LIMIT_WRITES_PER_MINUTE');
     expect(validateEnv({ DATABASE_URL: databaseUrl, MAX_ACTIVE_RESERVATIONS: '50' }).MAX_ACTIVE_RESERVATIONS).toBe(50);
   });
