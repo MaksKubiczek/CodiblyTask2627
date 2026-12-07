@@ -1,5 +1,7 @@
 # CodiblyTask2627: EV Charging Assistant
 
+[![CI](https://github.com/MaksKubiczek/CodiblyTask2627/actions/workflows/ci.yml/badge.svg)](https://github.com/MaksKubiczek/CodiblyTask2627/actions/workflows/ci.yml)
+
 A web app for electric-vehicle drivers that lets them:
 
 1. check how "green" the UK energy mix is today, tomorrow and the day after tomorrow,
@@ -75,7 +77,8 @@ Tests focus on the places where a bug would silently give the user a wrong answe
 - **HTTP layer:** validation and the error format clients rely on;
 - **frontend components and helpers:** tested through roles and text, like a user would.
 
-Framework wiring and CSS are not tested on purpose. The full table is in
+Every push and pull request runs lint, all tests and both builds on GitHub Actions, with the e2e tests on a
+throwaway PostgreSQL ([`ci.yml`](.github/workflows/ci.yml)). Framework wiring and CSS are not tested on purpose. The full table is in
 [Testing](docs/DOCUMENTATION.md#testing).
 
 ## Extras beyond the requirements

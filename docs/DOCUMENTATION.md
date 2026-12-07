@@ -1,5 +1,7 @@
 # CodiblyTask2627: EV Charging Assistant: full documentation
 
+[![CI](https://github.com/MaksKubiczek/CodiblyTask2627/actions/workflows/ci.yml/badge.svg)](https://github.com/MaksKubiczek/CodiblyTask2627/actions/workflows/ci.yml)
+
 A web app for electric-vehicle drivers that lets them:
 
 1. check how "green" the UK energy mix is today, tomorrow and the day after tomorrow,
@@ -71,6 +73,8 @@ apps/
         energy/            daily mix cards, forecast chart, charging window
         reserve/           charger map and picker, booking / change form, week calendar
         reservations/      my reservations, change, cancel, export
+.github/workflows/ci.yml   CI: lint, tests, builds, e2e on a throwaway PostgreSQL
+docs/                      this documentation (Markdown and PDF)
 docker-compose.yml         local PostgreSQL
 ```
 
@@ -624,6 +628,17 @@ extra library or service):
 Run with `npm test` (backend and frontend unit/component tests) and `npm run test:e2e -w @codibly/backend` (needs a
 database).
 
+**Continuous integration.** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push to `main`
+and every pull request, in two parallel jobs:
+
+1. **Lint, test, build:** `npm ci` (npm 11, as on Render and Vercel), Prisma client, `npm run lint`, `npm test`
+   (backend and frontend) and `npm run build` (both apps, incl. the TypeScript check of the frontend);
+2. **End-to-end tests:** a throwaway PostgreSQL 17 service container, all migrations from an empty database, the seed,
+   then `npm run test:e2e`. This also proves that the migrations and the seed work from scratch, and the tests never
+   touch the Neon databases.
+
+A red check shows a problem before Render and Vercel deploy the push; the badge at the top shows the state of `main`.
+
 **What is tested and why.** Tests focus on the places where a bug would silently give the user a wrong answer:
 
 | Area | Why it matters | Examples |
@@ -697,6 +712,10 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Continuous integration.** GitHub Actions runs lint, unit and component tests and both builds, and the e2e tests on
+  a throwaway PostgreSQL (migrations and seed from an empty database) for every push and pull request; badge in the
+  README.
 
 - **Separate development database, more e2e tests.** Local work and e2e tests run on a `dev` branch of the Neon
   database instead of production. New e2e suite on PostgreSQL: the limit of active reservations, `429` over the
