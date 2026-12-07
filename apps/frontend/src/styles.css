@@ -179,6 +179,21 @@ a {
   color: var(--accent);
   border-bottom-color: var(--accent);
 }
+/* Phones: the three tabs share the width and may wrap to two lines, so none is cut off at the edge. */
+@media (max-width: 560px) {
+  .tabs {
+    gap: 2px;
+  }
+  .tab {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 10px 6px;
+    white-space: normal;
+    text-align: center;
+    font-size: 0.95rem;
+    line-height: 1.25;
+  }
+}
 .content {
   display: grid;
   gap: 32px;

@@ -748,6 +748,9 @@ Beyond the requirements (the list will grow):
 
 **Changelog** (newest first):
 
+- **Tabs on phones.** Below 560 px the three main tabs share the width and wrap to two lines when needed, so
+  "My reservations" is no longer cut off at the edge (checked at 320 and 375 px, Polish and English).
+
 - **Screenshots.** The README and this documentation show the app: energy mix, best time to charge, booking (dark
   mode), my reservations and the phone layout, taken from production (`docs/screenshots/`).
 
