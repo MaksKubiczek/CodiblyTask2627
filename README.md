@@ -17,6 +17,34 @@ A web app for electric-vehicle drivers that lets them:
 **Full documentation** (API reference, all design decisions, test areas, changelog):
 [`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md), also as [PDF](docs/DOCUMENTATION.pdf).
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/energy-mix.png" alt="Energy mix of today, tomorrow and the day after, with the cleanest day marked"></td>
+    <td width="50%"><img src="docs/screenshots/charging-window.png" alt="Cleanest 3-hour charging window and the 48-hour clean energy forecast chart"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Energy mix</b> of three days, the cleanest one marked</td>
+    <td align="center"><b>Best time to charge</b>, with the 48-hour forecast</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="70%"><img src="docs/screenshots/booking.png" alt="Booking page in dark mode: station map, charging points, clean share of the chosen window and the week calendar"></td>
+    <td width="30%"><img src="docs/screenshots/mobile-energy.png" alt="Energy mix on a phone in dark mode"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Booking</b> (dark mode): station → point → time, clean share of the window, week calendar</td>
+    <td align="center"><b>Phone</b> layout</td>
+  </tr>
+</table>
+
+<img src="docs/screenshots/reservations.png" alt="My reservations: upcoming ones with Change and Cancel, history, calendar and CSV export">
+
+<p align="center"><b>My reservations</b>: change, cancel, history, export to a calendar or CSV</p>
+
 ## Tech stack
 
 | Layer | Technology |

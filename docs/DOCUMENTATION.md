@@ -19,6 +19,7 @@ Energy data comes from the public [GB Carbon Intensity API](https://carbonintens
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Tech stack](#tech-stack)
 - [Repository layout](#repository-layout)
 - [Running locally](#running-locally)
@@ -29,6 +30,34 @@ Energy data comes from the public [GB Carbon Intensity API](https://carbonintens
 - [Testing](#testing)
 - [Extras](#extras)
 - [Status and changelog](#status-and-changelog)
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="screenshots/energy-mix.png" alt="Energy mix of today, tomorrow and the day after, with the cleanest day marked"></td>
+    <td width="50%"><img src="screenshots/charging-window.png" alt="Cleanest 3-hour charging window and the 48-hour clean energy forecast chart"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Energy mix</b> of three days, the cleanest one marked</td>
+    <td align="center"><b>Best time to charge</b>, with the 48-hour forecast</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="70%"><img src="screenshots/booking.png" alt="Booking page in dark mode: station map, charging points, clean share of the chosen window and the week calendar"></td>
+    <td width="30%"><img src="screenshots/mobile-energy.png" alt="Energy mix on a phone in dark mode"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Booking</b> (dark mode): station → point → time, clean share of the window, week calendar</td>
+    <td align="center"><b>Phone</b> layout</td>
+  </tr>
+</table>
+
+<img src="screenshots/reservations.png" alt="My reservations: upcoming ones with Change and Cancel, history, calendar and CSV export">
+
+<p align="center"><b>My reservations</b>: change, cancel, history, export to a calendar or CSV</p>
 
 ## Tech stack
 
@@ -718,6 +747,9 @@ Beyond the requirements (the list will grow):
 | Deployment | ✅ live: [frontend](https://codiblytask2627.vercel.app) (Vercel), [API](https://codibly-ev-api.onrender.com/health) (Render), database on Neon |
 
 **Changelog** (newest first):
+
+- **Screenshots.** The README and this documentation show the app: energy mix, best time to charge, booking (dark
+  mode), my reservations and the phone layout, taken from production (`docs/screenshots/`).
 
 - **Rate limit per client behind Cloudflare.** Checked in production: the per-address limit never filled up,
   because Render's traffic comes through Cloudflare and every request showed another proxy node's address. The
